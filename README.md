@@ -143,7 +143,7 @@ read-only token, so they get the job summary but no comment.
 
 | Rule | Weight | Catches |
 | --- | --- | --- |
-| `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby `rescue` |
+| `empty-catch` | high | `catch (e) {}`, `.catch(() => {})`, `except: pass`, `if err != nil {}` and empty Ruby `rescue` |
 | `placeholder-code` | high | `// ... existing code ...`, `// TODO: implement` |
 | `catch-rethrow` | medium | A catch block that only rethrows |
 | `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `dbg!`, `binding.pry`, `var_dump()`, `print(f"{x=}")` |
@@ -172,8 +172,9 @@ slop-check checks these languages and file types:
 | Text | Markdown, MDX and plain text, checked for buzzwords only |
 
 A few rules need to understand the code itself. `empty-catch` knows
-`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C# and PHP, plus Python
-`except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape` covers
+`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C# and PHP, plus empty
+promise handlers in JavaScript and TypeScript, Python `except`, Go
+`if err != nil {}` and Ruby `rescue`. `type-escape` covers
 TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby `binding.pry`,
 `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and Python
 `print(f"{x=}")` and `print("here")`, each only in its own language. Files in other languages are skipped.

@@ -17,8 +17,9 @@ This file is full of bad examples on purpose, so the repo's own config ignores i
 
 High. On by default.
 
-Catches a named `catch` block with nothing in it, a broad Python `except`
-(`except:`, `except Exception:`) that only says `pass`, an empty Go
+Catches a named `catch` block with nothing in it, an empty promise `.catch()`
+handler in JavaScript or TypeScript, a broad Python `except` (`except:`,
+`except Exception:`) that only says `pass`, an empty Go
 `if err != nil` block, or a broad Ruby `rescue` (`rescue`, `rescue => e`,
 `rescue StandardError => e`, `rescue Exception`) followed directly by `end`.
 
@@ -36,6 +37,18 @@ try {
   throw error;
 }
 ```
+
+```js
+// Bad
+fetchUser(id).catch(() => {});
+
+// Good
+fetchUser(id).catch(handleError);
+```
+
+A comment immediately before or on an empty promise handler can explain a
+deliberate ignore. A handler that returns a fallback value, such as
+`() => null`, is also allowed.
 
 ```go
 // Bad

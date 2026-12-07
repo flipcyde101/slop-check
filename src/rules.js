@@ -8,6 +8,7 @@ const MEDIUM = 3;
 const LOW = 1;
 
 const TYPESCRIPT_EXTENSIONS = ['ts', 'tsx', 'mts', 'cts'];
+const JAVASCRIPT_EXTENSIONS = ['js', 'jsx', 'mjs', 'cjs', ...TYPESCRIPT_EXTENSIONS];
 
 const PLACEHOLDER_CODE = [
   /^(?:\.{3}|…)\s*(?:existing|rest of|remaining|other|previous|unchanged)\b/i,
@@ -86,8 +87,13 @@ const BUZZWORDS = [
 
 // `catch {}` without a name and `except ImportError: pass` are deliberate choices
 // in human code, so only a named catch or a broad Python except counts.
-const EMPTY_CATCH_SAME_LINE = /\bcatch\s*\([^)]*\)\s*\{\s*\}/;
-const CATCH_OPENS_BLOCK = /\bcatch\s*\([^)]*\)\s*\{\s*$/;
+const EMPTY_CATCH_SAME_LINE = /(?<!\.\s*)\bcatch\s*\([^)]*\)\s*\{\s*\}/;
+const CATCH_OPENS_BLOCK = /(?<!\.\s*)\bcatch\s*\([^)]*\)\s*\{\s*$/;
+const PROMISE_CATCH_OPENS = String.raw`\.\s*catch\s*\(\s*(?:async\s*)?(?:(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^()]*\))\s*\{`;
+const EMPTY_PROMISE_CATCH = new RegExp(String.raw`${PROMISE_CATCH_OPENS}\s*\}\s*,?\s*\)`);
+const PROMISE_CATCH_OPENS_BLOCK = new RegExp(String.raw`${PROMISE_CATCH_OPENS}\s*$`);
+const PROMISE_CATCH_CLOSES_BLOCK = /^\}\s*,?\s*\)/;
+const JS_COMMENT_MARKER = /\/\/|\/\*/;
 const GO_EMPTY_ERR_SAME_LINE = /\bif\s+(?:err\s*(?::=|=)[^;]+;\s*)?err\s*!=\s*nil\s*\{\s*\}/;
 const GO_ERR_OPENS_BLOCK = /\bif\s+(?:err\s*(?::=|=)[^;]+;\s*)?err\s*!=\s*nil\s*\{\s*$/;
 const BROAD_EXCEPT = String.raw`except(?:\s+(?:Exception|BaseException)(?:\s+as\s+\w+)?)?`;
@@ -205,6 +211,12 @@ function isEmptyCatch(ctx) {
   }
   if (ctx.file.extension === 'rb') {
     return isEmptyRubyRescue(ctx, code);
+  }
+  if (JAVASCRIPT_EXTENSIONS.includes(ctx.file.extension) && !ctx.previousIsComment && !JS_COMMENT_MARKER.test(code)) {
+    if (EMPTY_PROMISE_CATCH.test(code) || (PROMISE_CATCH_OPENS_BLOCK.test(code) &&
+        PROMISE_CATCH_CLOSES_BLOCK.test(nextLine) && !JS_COMMENT_MARKER.test(withoutStrings(nextLine)))) {
+      return true;
+    }
   }
   return EMPTY_CATCH_SAME_LINE.test(code) || (CATCH_OPENS_BLOCK.test(code) && nextLine.startsWith('}'));
 }

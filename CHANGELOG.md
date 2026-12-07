@@ -27,6 +27,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - The action fails with a clear message when `comment` or `annotations` is not `true` or `false`.
 - The `placeholder-value` rule recognizes more API key and credential placeholder formats.
 - `empty-catch` now flags empty Go error checks that assign `err` in the if statement, such as `if err := f(); err != nil {}` ([#69](https://github.com/tisankanj/slop-check/issues/69)).
+- `empty-catch` now flags empty promise handlers such as `.catch(() => {})` in JavaScript and TypeScript ([#9](https://github.com/tisankanj/slop-check/issues/9)).
 
 ## [1.3.0] - 2026-12-06
 
