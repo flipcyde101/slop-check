@@ -97,6 +97,17 @@ test('finds block comment lines', () => {
   assert.equal(getComment('  {/* ... existing code ... */}  ', 'slash'), '... existing code ...');
 });
 
+test('a * glued to a name is code, not a block comment line (#34)', () => {
+  assert.equal(getComment('*out = 0 // TODO: implement', 'slash'), 'TODO: implement');
+  assert.equal(getComment('\t*p++;', 'slash'), null);
+  assert.equal(getComment('*(ptr + 1) = 2;', 'slash'), null);
+  // Doc comment lines still read as comments.
+  assert.equal(getComment(' * hi', 'slash'), 'hi');
+  assert.equal(getComment(' *', 'slash'), '');
+  assert.equal(getComment(' **bold** text', 'slash'), 'bold** text');
+  assert.equal(getComment(' */', 'slash'), '/');
+});
+
 test('finds hash comments and ignores # inside strings', () => {
   assert.equal(getComment('# hi', 'hash'), 'hi');
   assert.equal(getComment('x = 1  # hi', 'hash'), 'hi');

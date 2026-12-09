@@ -1,6 +1,6 @@
 // Runs the enabled rules over one file's added lines.
 
-import { getComment } from './comments.js';
+import { BLOCK_LINE_STAR, getComment } from './comments.js';
 import { getLanguage, getRuleExtension, isExampleFile, isTestFile } from './languages.js';
 import { RULES } from './rules.js';
 
@@ -34,10 +34,13 @@ function readComments(lines, style, extension = '') {
   let previousNumber = null;
 
   for (const line of lines) {
-    if (previousNumber !== null && line.number !== previousNumber + 1) {
+    const contiguous = previousNumber !== null && line.number === previousNumber + 1;
+    if (previousNumber !== null && !contiguous) {
       inBlock = false;
       inPod = false;
     }
+    const above = result[result.length - 1];
+    const afterCode = contiguous && above.comment === null && !above.isDoc;
     previousNumber = line.number;
     const trimmed = line.text.trim();
 
@@ -74,9 +77,14 @@ function readComments(lines, style, extension = '') {
       inBlock = !trimmed.slice(2).includes('*/');
     }
 
-    const comment = commentOf(line.text, style);
-    const markers = { slash: ['//', '/*', '*'], hash: ['#'], dash: ['--'], text: [] }[style];
-    const startsWithMarker = markers.some((marker) => trimmed.startsWith(marker));
+    // Outside a tracked block, a `*` line right below plain code continues that code
+    // (`price` then `* quantity`), since a comment block would have opened above it (#34).
+    // With no code line above, it may sit inside a block the change did not touch.
+    const starIsCode = style === 'slash' && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
+    const comment = commentOf(starIsCode ? line.text.replace('*', ' ') : line.text, style);
+    const markers = { slash: ['//', '/*'], hash: ['#'], dash: ['--'], text: [] }[style];
+    const startsWithMarker = markers.some((marker) => trimmed.startsWith(marker))
+      || (style === 'slash' && !starIsCode && BLOCK_LINE_STAR.test(trimmed));
     result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false });
   }
   return result;
