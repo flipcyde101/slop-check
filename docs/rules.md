@@ -126,6 +126,11 @@ In Rust it flags the `dbg!` macro. In Ruby it flags `binding.pry`, `binding.irb`
 and `byebug`. In PHP it flags calls to `var_dump`, `dd` and `dump`.
 In Python it flags `print(f"{x=}")` and `print` calls whose text says `debug`,
 `here`, `test` or `>>>`, such as `print("here")` and `print("debug:", user)`.
+In Java, Go, C#, Kotlin, Ruby, Rust and PHP it flags plain print calls
+(`System.out.println`, `fmt.Println`, `fmt.Printf`, `log.Println`,
+`Console.WriteLine`, `println`, `puts`, `p`, `println!`, `eprintln!`, `echo`,
+`error_log` and similar) whose first string is only `debug`, `here`, `testing`
+or `test`, or starts with that word and a `:` or `=`, or starts with `>>>`.
 For example, replace `let size = dbg!(items.len());` with `let size = items.len();`.
 
 Why: debug output in a pull request means the change was not cleaned up.
@@ -143,8 +148,16 @@ print(f"{user=}")
 print("here")
 ```
 
+```go
+// Bad
+fmt.Println("here")
+fmt.Printf("debug: %v\n", user)
+```
+
 Not flagged: `print(result)` and `print(f"Saved {count} files")` are ordinary
-output, not debugging.
+output, not debugging. Neither are `fmt.Println(result)`,
+`System.out.println("Saved " + count)` and
+`System.out.println("Run the test suite here")`.
 
 ## type-escape
 

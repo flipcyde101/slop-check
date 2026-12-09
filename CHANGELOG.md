@@ -14,6 +14,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   ([#87](https://github.com/tisankanj/slop-check/issues/87)).
 - A run that fails `--max-score` now says why, with a line such as
   `Score 25 is above the limit of 3.`, and the JSON report gets `maxScore` and `passed`.
+- `debug-leftover` flags `println("here")` style calls in Java, Go, C#, Kotlin, Ruby, Rust and
+  PHP, such as `System.out.println("here")` and `fmt.Printf("debug: %v\n", user)`
+  ([#78](https://github.com/tisankanj/slop-check/issues/78)).
 
 ### Fixed
 

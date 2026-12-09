@@ -181,7 +181,10 @@ A few rules need to understand the code itself. `empty-catch` knows
 `except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape` covers
 TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby `binding.pry`,
 `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and Python
-`print(f"{x=}")` and `print("here")`, each only in its own language. Files in other languages are skipped.
+`print(f"{x=}")` and `print("here")`, each only in its own language. It also flags
+print calls such as `System.out.println("here")`, `fmt.Println("debug:", x)`,
+`Console.WriteLine("here")`, `println("here")`, `puts "here"`, `println!("here")`
+and `error_log("debug")` in Java, Go, C#, Kotlin, Ruby, Rust and PHP. Files in other languages are skipped.
 
 ## Quiet on human code
 

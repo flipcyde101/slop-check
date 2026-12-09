@@ -61,7 +61,7 @@ describe('debug-leftover', () => {
   });
   test('flags language-specific debugging calls only in their own files', () => {
     const cases = {
-      py: ['print(f"{user=}")', 'print("here")', 'print("debug:", user)'],
+      py: ['print(f"{user=}")'],
       rs: ['let item = dbg!(value);'],
       rb: ['binding.pry', 'binding.irb', 'byebug'],
       php: ['var_dump($value);', 'dd($value);', 'dump($value);'],
@@ -74,12 +74,53 @@ describe('debug-leftover', () => {
         }
       }
     }
+    // Ruby and PHP also have print, so only JavaScript and Rust skip these.
+    for (const line of ['print("here")', 'print("debug:", user)']) {
+      assertFlags('debug-leftover', 'a.py', line);
+      assertFlags('debug-leftover', 'a.rb', line);
+      assertFlags('debug-leftover', 'a.php', line);
+      assertClean('debug-leftover', 'a.js', line);
+      assertClean('debug-leftover', 'a.rs', line);
+    }
     assertClean('debug-leftover', 'a.php', '$cache->dump($key);');
     assertClean('debug-leftover', 'a.php', 'function dump($value) {');
     assertClean('debug-leftover', 'a.rb', "require 'byebug'");
     assertClean('debug-leftover', 'a.php', 'echo "dd($value)";');
     assertClean('debug-leftover', 'a.rs', 'let size = 1; // dbg!(size)');
     assertClean('debug-leftover', 'a.rb', 'process(item) # binding.irb');
+  });
+  test('flags print("here") style calls in Java, Go, C#, Kotlin, Ruby, Rust and PHP', () => {
+    const cases = {
+      java: ['System.out.println("here");', 'System.out.println("DEBUG: " + user);', 'System.err.print("testing");'],
+      go: ['\tfmt.Println("here")', '\tfmt.Printf("debug: %v\\n", user)', '\tlog.Println("testing")', '\tfmt.Println(`here`)'],
+      cs: ['Console.WriteLine("here");', 'Console.WriteLine($"debug: {user}");', 'Console.Write("HERE 2");'],
+      kt: ['  println("here")', '  println("debug: $user")', '  System.out.println(">>> user")'],
+      rb: ['puts "here"', 'puts "debug: #{user}"', "p('testing')", 'puts "here" # remove later'],
+      rs: ['    println!("here");', '    eprintln!("debug {}", user);', '    print!("here\\n");'],
+      php: ['echo "here";', 'error_log("debug");', "echo 'debug: ' . $user;"],
+    };
+    for (const [extension, lines] of Object.entries(cases)) {
+      for (const line of lines) {
+        assertFlags('debug-leftover', 'src/a.' + extension, line);
+      }
+    }
+  });
+  test('leaves real print calls alone in Java, Go, C#, Kotlin, Ruby, Rust and PHP', () => {
+    assertClean('debug-leftover', 'a.go', 'fmt.Println(result)');
+    assertClean('debug-leftover', 'a.go', 'fmt.Printf("Test results: %d passed\\n", passed)');
+    assertClean('debug-leftover', 'a.go', 'x := 1 // fmt.Println("here")');
+    assertClean('debug-leftover', 'a.java', 'System.out.println("Saved " + count);');
+    assertClean('debug-leftover', 'a.java', 'System.out.println("Run the test suite here");');
+    assertClean('debug-leftover', 'a.java', 'log.println("here");');
+    assertClean('debug-leftover', 'a.cs', 'Console.WriteLine("Debug mode is on");');
+    assertClean('debug-leftover', 'a.kt', 'println("Testing connection to $host")');
+    assertClean('debug-leftover', 'a.rb', 'puts "Here are the results:"');
+    assertClean('debug-leftover', 'a.rb', 'output.puts "here"');
+    assertClean('debug-leftover', 'a.rs', 'println!("{}", value);');
+    assertClean('debug-leftover', 'a.php', 'echo $here;');
+    assertClean('debug-leftover', 'src/test/java/AppTest.java', 'System.out.println("here");');
+    assertClean('debug-leftover', 'scripts/build.go', 'fmt.Println("here")');
+    assertClean('debug-leftover', 'a.js', 'System.out.println("here");');
   });
   test('leaves real output and tests alone', () => {
     assertClean('debug-leftover', 'a.js', 'console.log(output)');

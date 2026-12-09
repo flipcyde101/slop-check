@@ -34,6 +34,27 @@ const DEBUG_BY_EXTENSION = {
   php: /(?<!\bfunction\s+)(?<![\w$>:])\b(?:var_dump|dd|dump)\s*\(/i,
 };
 
+// Plain print calls whose first string starts with a debugging word. Only a
+// string that is just the word (`"here"`, `"HERE 2"`, `"debug {}"`) or the word
+// followed by `:` or `=` (`"debug: " + user`) counts, so `"Test results: "` and
+// `"Run the test suite here"` stay clean.
+const DEBUG_PRINT_CALLS = {
+  java: String.raw`System\.(?:out|err)\.print(?:ln|f)?`,
+  kt: String.raw`(?:System\.(?:out|err)\.)?print(?:ln)?`,
+  go: String.raw`(?:(?:fmt|log)\.Print(?:ln|f)?|println|print)`,
+  cs: String.raw`Console\.(?:Error\.)?Write(?:Line)?`,
+  rb: String.raw`(?:puts|print|pp?)`,
+  rs: String.raw`e?print(?:ln)?!`,
+  php: String.raw`(?:echo|print|printf|error_log)`,
+};
+const DEBUG_PRINT_TEXT = String.raw`[$@]*(["'` + '`' + String.raw`])\s*(?:>>>|(?:debug|here|testing|test)\b(?:\s*[:=]|(?:\\.|[^A-Za-z\\"'` + '`' + String.raw`])*\1))`;
+const DEBUG_PRINT_BY_EXTENSION = Object.fromEntries(
+  Object.entries(DEBUG_PRINT_CALLS).map(([extension, calls]) => [
+    extension,
+    new RegExp(String.raw`(?<![\w$.>:])(?:${calls})\s*\(?\s*${DEBUG_PRINT_TEXT}`, 'i'),
+  ]),
+);
+
 const TYPESCRIPT_ESCAPES = [/\bas any\b/, /:\s*any\b(?![\w$])/];
 
 const HISTORY_CHANGE = /^(?:updated|changed|modified|refactored|replaced|switched|moved|converted)\s+(?:to|from)\b/i;
@@ -159,6 +180,14 @@ function isScriptFile(file) {
 // Blank out string contents so `'pick: any'` is not read as a type.
 function withoutStrings(text) {
   return text.replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/g, '""');
+}
+
+// Cuts off a trailing comment but keeps string contents, so `"debug: #{x}"` in
+// Ruby is not read as the start of a comment.
+function codeBeforeComment(text, marker) {
+  const blanked = text.replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/g, (literal) => literal[0].repeat(literal.length));
+  const index = blanked.indexOf(marker);
+  return index === -1 ? text : text.slice(0, index);
 }
 
 function isHistoryComment(comment) {
@@ -371,6 +400,11 @@ export const RULES = [
       if (matchesAny(ctx.text, DEBUG_OUTPUT)) {
         return true;
       }
+      const marker = ctx.file.extension === 'rb' ? '#' : '//';
+      const printCall = DEBUG_PRINT_BY_EXTENSION[ctx.file.extension];
+      if (printCall && printCall.test(codeBeforeComment(ctx.text, marker))) {
+        return true;
+      }
       const pattern = DEBUG_BY_EXTENSION[ctx.file.extension];
       if (!pattern) {
         return false;
@@ -381,7 +415,7 @@ export const RULES = [
       if (ctx.file.extension === 'py') {
         return pattern.test(ctx.text.split('#')[0]);
       }
-      const code = withoutStrings(ctx.text).split(ctx.file.extension === 'rb' ? '#' : '//')[0];
+      const code = withoutStrings(ctx.text).split(marker)[0];
       return pattern.test(code);
     },
   },
