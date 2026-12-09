@@ -331,3 +331,79 @@ describe('Perl POD and __END__/__DATA__ documentation', () => {
     );
   });
 });
+
+describe('Rust #[cfg(test)] items (#148)', () => {
+  function debugLines(numberedLines) {
+    const found = checkFile({ path: 'src/lib.rs', lines: numberedLines.map(([number, text]) => ({ number, text })) }, DEFAULT_RULES);
+    return found.filter((finding) => finding.rule === 'debug-leftover').map((finding) => finding.line);
+  }
+
+  test('reads a cfg(test) module as test code and the code around it as code', () => {
+    assert.deepEqual(debugLines(lines(
+      'pub fn parse(input: &str) -> usize {',
+      '    dbg!(input);',
+      '    input.len()',
+      '}',
+      '',
+      '#[cfg(test)]',
+      'mod tests {',
+      '    use super::*;',
+      '',
+      '    #[test]',
+      '    fn parses() {',
+      '        let size = parse("abc");',
+      '        dbg!(size);',
+      '        assert_eq!(size, 3);',
+      '    }',
+      '}',
+      '',
+      'pub fn after() {',
+      '    dbg!(1);',
+      '}',
+    )), [2, 19]);
+  });
+
+  test('ends the item at its own closing brace, not at a brace in a string or char', () => {
+    assert.deepEqual(debugLines(lines(
+      '#[cfg(test)]',
+      '#[allow(unused)]',
+      'mod tests {',
+      '    fn braces() {',
+      '        let open = "{ not a block";',
+      '        let close = \'}\';',
+      '        dbg!(open, close); // }',
+      '    }',
+      '}',
+      'fn real() { dbg!(2); }',
+    )), [10]);
+  });
+
+  test('a cfg(test) item with no body covers only itself', () => {
+    assert.deepEqual(debugLines(lines(
+      '#[cfg(test)]',
+      'mod tests;',
+      'fn real() {',
+      '    dbg!(3);',
+      '}',
+      '#[cfg(test)] fn helper() { dbg!(4); }',
+      'fn other() { dbg!(5); }',
+    )), [4, 7]);
+  });
+
+  test('stops at a gap in the added lines, where the item end is not known', () => {
+    assert.deepEqual(debugLines([
+      [5, '#[cfg(test)]'],
+      [6, 'mod tests {'],
+      [7, '    fn a() { dbg!(1); }'],
+      [40, 'fn real() {'],
+      [41, '    dbg!(2);'],
+      [42, '}'],
+    ]), [41]);
+  });
+
+  test('other cfg attributes and other languages are not test code', () => {
+    assert.deepEqual(debugLines(lines('#[cfg(feature = "trace")]', 'fn trace() {', '    dbg!(1);', '}')), [3]);
+    const js = checkFile({ path: 'a.js', lines: lines('// #[cfg(test)]', 'function a() {', '  console.debug(x);', '}').map(([number, text]) => ({ number, text })) }, DEFAULT_RULES);
+    assert.ok(js.some((finding) => finding.rule === 'debug-leftover'));
+  });
+});

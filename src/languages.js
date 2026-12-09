@@ -60,6 +60,10 @@ export function isTestFile(path) {
   if (/(?:^|_)tests\.py$/.test(name) || /^conftest\.py$/.test(name) || /\.cy\.[jt]sx?$/.test(name)) {
     return true;
   }
+  // Rust keeps a unit test module in its own `tests.rs` or `test.rs` file beside the code (#148).
+  if (/^tests?\.rs$/.test(name)) {
+    return true;
+  }
   // PHP projects that follow the Symfony layout keep their tests in Tests/.
   const folders = path.toLowerCase().split('/').slice(0, -1);
   return ['__tests__', '__mocks__', 'cypress', 'e2e', 'test', 'tests', 'spec'].some((folder) => folders.includes(folder));
