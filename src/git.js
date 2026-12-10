@@ -56,6 +56,20 @@ export function commitExists(cwd, sha) {
   return refExists(cwd, sha);
 }
 
+// True when `ancestor` is HEAD or in its history. A commit this clone does not have is not an ancestor.
+export function headContains(cwd, ancestor) {
+  if (!refExists(cwd, ancestor)) {
+    return false;
+  }
+  try {
+    git(['merge-base', '--is-ancestor', ancestor, 'HEAD'], cwd);
+    return true;
+  } catch {
+    // merge-base exits 1 when it is not an ancestor; that is the answer, not an error.
+    return false;
+  }
+}
+
 export function isShallowRepository(cwd) {
   return git(['rev-parse', '--is-shallow-repository'], cwd).trim() === 'true';
 }

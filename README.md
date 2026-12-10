@@ -142,6 +142,35 @@ Outputs: `score`, `findings` (the number of findings) and `label` (for example
 steps as `${{ steps.slop.outputs.score }}`. Pull requests from forks get a
 read-only token, so they get the job summary but no comment.
 
+### Under `pull_request_target`
+
+Some teams use `pull_request_target` so fork PRs get a token that can comment. That event runs
+from the base branch, and `actions/checkout` checks the base branch out by default, so there would
+be nothing to check. slop-check stops with an error in that case instead of reporting a clean PR.
+Check out the PR head commit:
+
+```yaml
+on: pull_request_target
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  slop-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: tisankanj/slop-check@v1
+```
+
+slop-check only reads files and never runs the PR's code. Do not add steps to this workflow that
+build, test or run anything from the PR, because that code would run with a token that can write.
+
 The Action exits 1 when the score exceeds the configured limit and 2 for
 invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 

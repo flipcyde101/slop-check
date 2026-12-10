@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { loadConfig } from './config.js';
-import { commitExists, findRepoRoot, isShallowRepository, SlopCheckError } from './git.js';
+import { commitExists, findRepoRoot, headContains, isShallowRepository, SlopCheckError } from './git.js';
 import { countBySeverity, formatText } from './report.js';
 import { runCheck } from './run.js';
 import { badgeMarkdown } from './score.js';
@@ -48,6 +48,24 @@ function readEvent(env) {
     return {};
   }
   return JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+}
+
+// pull_request_target runs from the base branch, and actions/checkout checks that branch out
+// by default. Checking it would find no changes and report a clean PR, so the job stops unless
+// HEAD is the PR head or a merge commit that contains it.
+function requirePullRequestHead(eventName, event, root) {
+  if (eventName !== 'pull_request_target' || !event.pull_request) {
+    return;
+  }
+  const headSha = event.pull_request.head?.sha;
+  if (typeof headSha === 'string' && /^[0-9a-f]{40,64}$/i.test(headSha) && headContains(root, headSha)) {
+    return;
+  }
+  throw new SlopCheckError(
+    'under pull_request_target the base branch is checked out, not the pull request, so nothing was checked. '
+    + 'Give actions/checkout ref: ${{ github.event.pull_request.head.sha }} and fetch-depth: 0. '
+    + 'slop-check only reads files and never runs the pull request code.',
+  );
 }
 
 function pickBaseSha(eventName, event, root) {
@@ -310,6 +328,7 @@ export async function runAction({ env, fetchFn, cwd }) {
       }
       return { score: null, failed: true, exitCode: 2 };
     }
+    requirePullRequestHead(env.GITHUB_EVENT_NAME, event, root);
     result = runCheck({ cwd: workdir, mode: 'branch', baseSha: pickBaseSha(env.GITHUB_EVENT_NAME, event, root), config });
   } catch (error) {
     if (!(error instanceof SlopCheckError)) {
