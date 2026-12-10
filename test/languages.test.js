@@ -56,6 +56,15 @@ test('isTestFile knows the pytest, Cypress and manual-mock layouts', () => {
   }
 });
 
+test('isTestFile knows Rust unit test module files (#148)', () => {
+  for (const path of ['src/parser/tests.rs', 'src/test.rs']) {
+    assert.equal(isTestFile(path), true, path);
+  }
+  for (const path of ['src/latest.rs', 'src/contest.rs', 'src/tests_helper.rs', 'src/lib.rs']) {
+    assert.equal(isTestFile(path), false, path);
+  }
+});
+
 test('isExampleFile', () => {
   assert.equal(isExampleFile('.env.example'), true);
   assert.equal(isExampleFile('config/app.sample.json'), true);

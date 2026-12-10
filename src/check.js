@@ -99,6 +99,58 @@ function readLookahead(lines, comments, index) {
   return result;
 }
 
+const RUST_CFG_TEST = /^#\[cfg\(test\)\]/;
+
+// Blanks Rust string and char literals and cuts a line comment, so only real braces are
+// counted. A lifetime such as `'a` has no closing quote and is left alone.
+function rustBraceCode(text) {
+  return text
+    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/'(?:\\(?:u\{[0-9a-fA-F]+\}|.)|[^'\\])'/g, "''")
+    .split('//')[0];
+}
+
+// Rust keeps unit tests next to the code, in an item under `#[cfg(test)]` (#148). Marks
+// the lines from that attribute to the item's closing brace, or to its `;` when it has
+// no body (`mod tests;`). A gap in the line numbers hides the item's end, so it stops there.
+function findRustTestLines(lines, comments) {
+  const marked = new Set();
+  let active = false;
+  let opened = false;
+  let depth = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (active && lines[i].number !== lines[i - 1].number + 1) {
+      active = false;
+    }
+    const code = comments[i].isCommentLine ? '' : rustBraceCode(lines[i].text);
+    if (!active) {
+      if (!RUST_CFG_TEST.test(code.trim())) {
+        continue;
+      }
+      active = true;
+      opened = false;
+      depth = 0;
+    }
+    marked.add(i);
+    for (const char of code) {
+      if (char === '{') {
+        depth += 1;
+        opened = true;
+      } else if (char === '}') {
+        depth -= 1;
+      } else if (char === ';' && !opened) {
+        active = false;
+        break;
+      }
+      if (opened && depth === 0) {
+        active = false;
+        break;
+      }
+    }
+  }
+  return marked;
+}
+
 export function checkFile(file, enabled) {
   const language = getLanguage(file.path);
   if (!language) {
@@ -116,6 +168,9 @@ export function checkFile(file, enabled) {
   const rules = RULES.filter((rule) => rule.scope === 'line' && enabled.has(rule.id) && rule.appliesTo(info));
   const docRules = rules.filter((rule) => rule.appliesTo(docInfo));
   const comments = readComments(file.lines, info.style, info.extension);
+  const testInfo = { ...info, isTest: true };
+  const testRules = rules.filter((rule) => rule.appliesTo(testInfo));
+  const testLines = info.extension === 'rs' && !info.isTest ? findRustTestLines(file.lines, comments) : new Set();
   const findings = [];
 
   for (let i = 0; i < file.lines.length; i += 1) {
@@ -133,8 +188,12 @@ export function checkFile(file, enabled) {
 
     const previous = file.lines[i - 1];
     const previousIsComment = Boolean(previous && previous.number === line.number - 1 && comments[i - 1].isCommentLine);
-    const activeInfo = comments[i].isDoc ? docInfo : info;
-    const activeRules = comments[i].isDoc ? docRules : rules;
+    let activeInfo = comments[i].isDoc ? docInfo : info;
+    let activeRules = comments[i].isDoc ? docRules : rules;
+    if (testLines.has(i)) {
+      activeInfo = testInfo;
+      activeRules = testRules;
+    }
     const ctx = { text: line.text, ...comments[i], previousIsComment, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo };
     for (const rule of activeRules) {
       if (rule.check(ctx)) {
