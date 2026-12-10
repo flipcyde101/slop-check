@@ -2,7 +2,8 @@
 // and keeps one PR comment up to date with the score.
 
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { loadConfig } from './config.js';
 import { commitExists, findRepoRoot, isShallowRepository, SlopCheckError } from './git.js';
 import { countBySeverity, formatText } from './report.js';
@@ -37,6 +38,7 @@ function readInputs(env) {
     maxScore: maxScoreText === '' ? null : (/^\d+$/.test(maxScoreText) ? Number(maxScoreText) : NaN),
     comment: comment === 'on-findings' ? comment : parseBooleanInput(comment),
     annotations: parseBooleanInput(env.INPUT_ANNOTATIONS),
+    workingDirectory: (env['INPUT_WORKING-DIRECTORY'] || '').trim(),
     token: env['INPUT_GITHUB-TOKEN'] || '',
   };
 }
@@ -142,12 +144,18 @@ function shortenReport(findings) {
   return lines.join('\n');
 }
 
-function buildReport(result) {
+// A second step checking another folder keeps its own PR comment, so the
+// marker names the folder. The path is encoded so it cannot close the comment.
+function commentMarker(workingDirectory) {
+  return workingDirectory ? `<!-- slop-check: ${encodeURIComponent(workingDirectory)} -->` : MARKER;
+}
+
+function buildReport(result, marker = MARKER) {
   const fullText = formatText(result, { color: false });
   const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result.findings) : fullText;
   const fence = codeFence(text);
   return [
-    MARKER,
+    marker,
     `### Slop score: ${result.score}/100 (${result.label})`,
     '',
     `${fence}text`,
@@ -171,9 +179,9 @@ async function fetchTokenLogin(apiRoot, headers, fetchFn) {
 
 // Anyone can start a comment with the marker, for example by quoting the report,
 // so the author decides whether it is safe to overwrite.
-async function findOwnComment(comments, getTokenLogin) {
+async function findOwnComment(comments, getTokenLogin, marker = MARKER) {
   for (const comment of comments) {
-    if (typeof comment.body !== 'string' || !comment.body.startsWith(MARKER)) {
+    if (typeof comment.body !== 'string' || !comment.body.startsWith(marker)) {
       continue;
     }
     if (comment.user?.type === 'Bot') {
@@ -187,7 +195,7 @@ async function findOwnComment(comments, getTokenLogin) {
   return undefined;
 }
 
-async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissing) {
+async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissing, marker = MARKER) {
   const apiRoot = env.GITHUB_API_URL || 'https://api.github.com';
   const api = `${apiRoot}/repos/${env.GITHUB_REPOSITORY}`;
   const headers = {
@@ -223,7 +231,7 @@ async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissi
       return list.status;
     }
     const comments = await list.json();
-    existing = await findOwnComment(comments, getTokenLogin);
+    existing = await findOwnComment(comments, getTokenLogin, marker);
     if (existing) {
       break;
     }
@@ -244,6 +252,28 @@ async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissi
   return response.ok ? null : response.status;
 }
 
+function resolveWorkingDirectory(cwd, workingDirectory) {
+  if (!workingDirectory) {
+    return cwd;
+  }
+  const workspace = realpathSync(cwd);
+  const resolved = resolve(workspace, workingDirectory);
+  let real;
+  try {
+    real = realpathSync(resolved);
+    if (!statSync(real).isDirectory()) {
+      throw new Error('not a directory');
+    }
+  } catch {
+    throw new SlopCheckError(`working-directory "${workingDirectory}" does not exist in the workspace`);
+  }
+  const inside = relative(workspace, real);
+  if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    throw new SlopCheckError(`working-directory "${workingDirectory}" is outside the workspace`);
+  }
+  return real;
+}
+
 export async function runAction({ env, fetchFn, cwd }) {
   const inputs = readInputs(env);
   const event = readEvent(env);
@@ -261,7 +291,8 @@ export async function runAction({ env, fetchFn, cwd }) {
     if (inputs.annotations === null) {
       throw new SlopCheckError('annotations must be true or false');
     }
-    const root = findRepoRoot(cwd);
+    const workdir = resolveWorkingDirectory(cwd, inputs.workingDirectory);
+    const root = findRepoRoot(workdir);
     config = loadConfig(root);
     for (const warning of config.warnings) {
       process.stdout.write(`::warning::slop-check: ${warning}\n`);
@@ -272,7 +303,7 @@ export async function runAction({ env, fetchFn, cwd }) {
       }
       return { score: null, failed: true, exitCode: 2 };
     }
-    result = runCheck({ cwd, mode: 'branch', baseSha: pickBaseSha(env.GITHUB_EVENT_NAME, event, root), config });
+    result = runCheck({ cwd: workdir, mode: 'branch', baseSha: pickBaseSha(env.GITHUB_EVENT_NAME, event, root), config });
   } catch (error) {
     if (!(error instanceof SlopCheckError)) {
       throw error;
@@ -285,7 +316,8 @@ export async function runAction({ env, fetchFn, cwd }) {
   if (inputs.annotations) {
     writeAnnotations(result.findings);
   }
-  const report = buildReport(result);
+  const marker = commentMarker(inputs.workingDirectory);
+  const report = buildReport(result, marker);
   if (env.GITHUB_STEP_SUMMARY) {
     appendFileSync(env.GITHUB_STEP_SUMMARY, report);
   }
@@ -299,7 +331,7 @@ export async function runAction({ env, fetchFn, cwd }) {
     let failedStatus;
     try {
       const createIfMissing = inputs.comment === true || result.findings.length > 0;
-      failedStatus = await upsertComment(env, inputs, prNumber, report, fetchFn, createIfMissing);
+      failedStatus = await upsertComment(env, inputs, prNumber, report, fetchFn, createIfMissing, marker);
     } catch (error) {
       failedStatus = error.message;
     }

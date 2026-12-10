@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatAnnotations, runAction } from '../src/action.js';
@@ -540,4 +540,24 @@ test('accepts trimmed case-insensitive true, false, and empty defaults for comme
   assert.deepEqual(emptyRun.result, { score: 25, failed: false });
   assert.equal(emptyFetch.calls.length, 2);
   assert.match(emptyRun.output, /^::warning file=b\.js,line=3,title=empty-catch::/m);
+});
+
+test('working-directory checks a repo checked out into a subfolder', async (t) => {
+  const { repo, env } = setup(t, { inputs: { 'INPUT_WORKING-DIRECTORY': 'app' } });
+  const workspace = makeTempDir(t, 'slop-check-workspace-');
+  mkdirSync(join(workspace, 'app'));
+  cpSync(repo, join(workspace, 'app'), { recursive: true });
+  const { calls, fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  const result = await quietly(() => runAction({ env, fetchFn, cwd: workspace }));
+  assert.deepEqual(result, { score: 25, failed: false });
+  assert.ok(calls[1].body.body.startsWith('<!-- slop-check: app -->'));
+});
+
+test('working-directory outside the workspace or missing fails', async (t) => {
+  for (const dir of ['../outside', 'missing']) {
+    const { repo, env } = setup(t, { inputs: { 'INPUT_WORKING-DIRECTORY': dir } });
+    const { fetchFn } = fakeFetch([]);
+    const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+    assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  }
 });
