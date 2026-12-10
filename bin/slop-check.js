@@ -121,6 +121,12 @@ function main() {
   for (const warning of config.warnings) {
     process.stderr.write(`slop-check: warning: ${warning}\n`);
   }
+  for (const error of config.errors) {
+    process.stderr.write(`slop-check: error: ${error}\n`);
+  }
+  if (config.errors.length > 0) {
+    return 2;
+  }
   if (flags.ignore) {
     config.ignore = [...config.ignore, ...flags.ignore];
   }
@@ -132,19 +138,37 @@ function main() {
     mode = 'all';
   }
   const result = runCheck({ cwd: process.cwd(), mode, ref: parsed.positionals[0], config });
+  if (result.baseMissing) {
+    process.stderr.write(
+      'slop-check: no base branch found, checking uncommitted changes only. Pass a base, for example: slop-check trunk\n',
+    );
+  }
+  const maxScore = flagMaxScore === null ? config.maxScore : flagMaxScore;
+  const passed = maxScore === null || result.score <= maxScore;
 
   if (flags.json) {
-    process.stdout.write(formatJson(result));
+    process.stdout.write(formatJson(result, { maxScore, passed }));
   } else if (flags.badge) {
     process.stdout.write(`${badgeMarkdown(result.score, result.color)}\n`);
   } else {
     const color = Boolean(process.stdout.isTTY) && !flags['no-color'] && !process.env.NO_COLOR;
-    process.stdout.write(formatText(result, { color }));
+    process.stdout.write(formatText(result, { color, maxScore, passed }));
   }
 
-  const maxScore = flagMaxScore === null ? config.maxScore : flagMaxScore;
-  return maxScore !== null && result.score > maxScore ? 1 : 0;
+  return passed ? 0 : 1;
 }
+
+// The reader of a pipe (`| head`, `| grep -m1`) closing early is the reader
+// choosing to stop, not a failure. Node reports it as an async 'error' event
+// on stdout, so the try/catch below never sees it.
+process.stdout.on('error', (error) => {
+  if (error.code === 'EPIPE') {
+    // Keep the code main() already set, so a score above --max-score still exits 1.
+    process.exit();
+  }
+  process.stderr.write(`${error.stack ?? error}\n`);
+  process.exit(2);
+});
 
 try {
   process.exitCode = main();

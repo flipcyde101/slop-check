@@ -47,7 +47,7 @@ test('dots and other characters are literal', () => {
 
 test('no config file gives defaults', (t) => {
   const config = loadConfig(dirWithConfig(t));
-  assert.deepEqual(config, { rules: {}, ignore: [], maxScore: null, warnings: [] });
+  assert.deepEqual(config, { rules: {}, ignore: [], maxScore: null, warnings: [], errors: [] });
   assert.ok(enabledRules(config).has('empty-catch'));
   assert.ok(!enabledRules(config).has('em-dash'));
   assert.ok(!enabledRules(config).has('ai-attribution'));
@@ -69,16 +69,27 @@ test('config reads ignore and maxScore', (t) => {
   assert.equal(isIgnored('docs/a.md', config), true);
 });
 
-test('invalid JSON gives a warning instead of throwing', (t) => {
+test('config reads a UTF-8 BOM without changing string values', (t) => {
+  const pattern = 'docs/\uFEFFnotes.md';
+  const content = '\uFEFF' + JSON.stringify({ ignore: [pattern], maxScore: 0 });
+  const config = loadConfig(dirWithConfig(t, content));
+  assert.equal(config.maxScore, 0);
+  assert.deepEqual(config.ignore, [pattern]);
+  assert.deepEqual(config.warnings, []);
+});
+
+test('invalid JSON is an error', (t) => {
   const config = loadConfig(dirWithConfig(t, '{ nope'));
-  assert.equal(config.warnings.length, 1);
-  assert.match(config.warnings[0], /\.slopcheckrc\.json/);
+  assert.equal(config.errors.length, 1);
+  assert.match(config.errors[0], /\.slopcheckrc\.json/);
   assert.deepEqual(config.rules, {});
 });
 
-test('wrong value types give warnings', (t) => {
+test('wrong value types warn, except a bad maxScore is an error', (t) => {
   const config = loadConfig(dirWithConfig(t, '{ "rules": { "em-dash": "maybe" }, "ignore": "docs", "maxScore": "high" }'));
-  assert.equal(config.warnings.length, 3);
+  assert.equal(config.warnings.length, 2);
+  assert.equal(config.errors.length, 1);
+  assert.match(config.errors[0], /maxScore/);
   assert.deepEqual(config.ignore, []);
   assert.equal(config.maxScore, null);
 });
@@ -91,9 +102,9 @@ test('default ignores cover dependencies, builds and lockfiles', (t) => {
   assert.equal(isIgnored('src/distance.js', config), false);
 });
 
-test('a config that is not an object gives a warning instead of crashing', (t) => {
+test('a config that is not an object is an error', (t) => {
   const config = loadConfig(dirWithConfig(t, 'null'));
-  assert.equal(config.warnings.length, 1);
+  assert.equal(config.errors.length, 1);
   assert.deepEqual(config.rules, {});
 });
 
@@ -107,4 +118,52 @@ test('generated files are ignored by default', (t) => {
   const config = loadConfig(dirWithConfig(t));
   assert.equal(isIgnored('src/client.gen.ts', config), true);
   assert.equal(isIgnored('src/api.generated.ts', config), true);
+  // Toolchains commit these beside the code, so their lines are not a change anyone wrote (#40).
+  for (const path of ['api/user.pb.go', 'api/user_pb2.py', 'lib/model.g.dart', 'lib/model.freezed.dart']) {
+    assert.equal(isIgnored(path, config), true, path);
+  }
+  assert.equal(isIgnored('api/user.go', config), false);
+  assert.equal(isIgnored('lib/model.dart', config), false);
+});
+
+test('a wrong-case top-level key gives a warning that names the right key', (t) => {
+  const config = loadConfig(dirWithConfig(t, '{ "maxscore": 0 }'));
+  assert.deepEqual(config.warnings, ['unknown key "maxscore" in .slopcheckrc.json. Did you mean "maxScore"?']);
+  assert.equal(config.maxScore, null);
+});
+
+test('a misspelled top-level key gets the closest known key as a suggestion', (t) => {
+  const config = loadConfig(dirWithConfig(t, '{ "ignores": ["a.js"], "rule": { "em-dash": "on" } }'));
+  assert.deepEqual(config.warnings, [
+    'unknown key "ignores" in .slopcheckrc.json. Did you mean "ignore"?',
+    'unknown key "rule" in .slopcheckrc.json. Did you mean "rules"?',
+  ]);
+  assert.deepEqual(config.ignore, []);
+  assert.deepEqual(config.rules, {});
+});
+
+test('a made-up top-level key gives a warning without a suggestion', (t) => {
+  const config = loadConfig(dirWithConfig(t, '{ "colour": "red" }'));
+  assert.deepEqual(config.warnings, ['unknown key "colour" in .slopcheckrc.json']);
+});
+
+test('known keys and $schema give no warnings', (t) => {
+  const content = '{ "$schema": "https://example.com/schema.json", "rules": { "em-dash": "on" }, "ignore": ["a.js"], "maxScore": 10 }';
+  const config = loadConfig(dirWithConfig(t, content));
+  assert.deepEqual(config.warnings, []);
+  assert.equal(config.maxScore, 10);
+});
+
+test('a JSON syntax error is reported as an error', (t) => {
+  const config = loadConfig(dirWithConfig(t, '{ "rules": { "em-dash": "on" },'));
+  assert.equal(config.errors.length, 1);
+  assert.match(config.errors[0], /\.slopcheckrc\.json/);
+  assert.deepEqual(config.warnings, []);
+});
+
+test('a string maxScore is reported as an error', (t) => {
+  const config = loadConfig(dirWithConfig(t, '{ "maxScore": "high" }'));
+  assert.equal(config.errors.length, 1);
+  assert.match(config.errors[0], /maxScore/);
+  assert.equal(config.maxScore, null);
 });
