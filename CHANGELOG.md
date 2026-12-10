@@ -5,6 +5,14 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Added
+
+- Python docstrings are read as comments, so `disclaimer-comment`, `narration-comment` and
+  `placeholder-code` check them. A docstring is a triple-quoted string right after a `def` or
+  `class` header, or at the top of a module; doctest lines (`>>>` and the `...` below one) are
+  not read as code, and `restating-comment` leaves docstrings alone
+  ([#38](https://github.com/tisankanj/slop-check/issues/38)).
+
 ### Fixed
 
 - The Action's PR comment marker for `working-directory` is built from the folder's path inside the

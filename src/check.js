@@ -21,13 +21,91 @@ const POD_START = /^=[A-Za-z]/;
 const POD_END = /^=cut(?:\s|$)/;
 const PERL_END = /^__(?:END|DATA)__[ \t]*$/;
 
+const PYTHON_HEADER = /^(?:async\s+def|def|class)\b/;
+const DOCSTRING_OPEN = /^[rRuU]?("""|''')/;
+const DOCTEST_PROMPT = /^>>>(?:\s|$)/;
+const DOCTEST_CONTINUATION = /^\.\.\.(?:\s|$)/;
+
+function bracketDepth(code) {
+  const bare = code.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '');
+  return (bare.match(/[([{]/g) || []).length - (bare.match(/[)\]}]/g) || []).length;
+}
+
+// Python explains itself in docstrings, not only `#` comments (#38). A triple-quoted
+// string right after a `def` or `class` header, or at the top of a module, is read as
+// a comment, so the comment rules see it. Doctest lines (`>>>`, and `...` right after
+// one) inside it are documentation, so code rules skip them. Any other triple-quoted
+// string stays code.
+// Returns a step function: the entry for a docstring line, or null for any other line.
+function pythonDocstrings() {
+  let quote = null;
+  let allowed = false;
+  let header = false;
+  let depth = 0;
+  let example = false;
+
+  // A `...` line continues a doctest only right below a `>>>` line; elsewhere it is
+  // prose, such as "... rest of the class remains the same".
+  function docstringEntry(text) {
+    const trimmed = text.trim();
+    example = DOCTEST_PROMPT.test(trimmed) || (example && DOCTEST_CONTINUATION.test(trimmed));
+    if (trimmed === '' || example) {
+      return { comment: null, isCommentLine: false, isDoc: true };
+    }
+    return { comment: trimmed, isCommentLine: true, isDoc: false, isDocstring: true };
+  }
+
+  return (line, contiguous, trimmed) => {
+    if (!contiguous) {
+      quote = null;
+      header = false;
+      example = false;
+      allowed = line.number === 1;
+    }
+    if (quote) {
+      const end = line.text.indexOf(quote);
+      if (end !== -1) {
+        quote = null;
+      }
+      return docstringEntry(end === -1 ? line.text : line.text.slice(0, end));
+    }
+    const open = allowed ? DOCSTRING_OPEN.exec(trimmed) : null;
+    if (open) {
+      const rest = trimmed.slice(open[0].length);
+      const end = rest.indexOf(open[1]);
+      quote = end === -1 ? open[1] : null;
+      allowed = false;
+      return docstringEntry(end === -1 ? rest : rest.slice(0, end));
+    }
+    // Blank and `#` lines keep a docstring allowed below them. A header ends where its
+    // brackets close; it may span lines, and `class A: pass` holds its body on one line.
+    if (trimmed !== '' && !trimmed.startsWith('#')) {
+      const code = trimmed.replace(/\s+#.*$/, '');
+      if (PYTHON_HEADER.test(trimmed)) {
+        header = true;
+        depth = 0;
+      }
+      allowed = false;
+      if (header) {
+        depth += bracketDepth(code);
+        if (depth <= 0) {
+          header = false;
+          allowed = code.endsWith(':');
+        }
+      }
+    }
+    return null;
+  };
+}
+
 // Works out which lines are comments, following /* ... */ blocks across lines so
 // code examples inside doc comments are not read as code. For Perl files, also
 // marks POD blocks (=word ... =cut) and lines at/after __END__ or __DATA__ as
-// documentation so code rules skip them.
+// documentation so code rules skip them. For Python, reads docstrings as comments.
 function readComments(lines, style, extension = '') {
   const result = [];
   const isPerl = PERL_EXTENSIONS.has(extension);
+  const docstring = extension === 'py' ? pythonDocstrings() : null;
   let inBlock = false;
   let inPod = false;
   let inEnd = false;
@@ -43,6 +121,12 @@ function readComments(lines, style, extension = '') {
     const afterCode = contiguous && above.comment === null && !above.isDoc;
     previousNumber = line.number;
     const trimmed = line.text.trim();
+
+    const docstringLine = docstring && docstring(line, contiguous, trimmed);
+    if (docstringLine) {
+      result.push(docstringLine);
+      continue;
+    }
 
     if (isPerl) {
       if (inEnd) {

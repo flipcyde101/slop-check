@@ -347,6 +347,104 @@ describe('Perl POD and __END__/__DATA__ documentation', () => {
   });
 });
 
+describe('Python docstrings (#38)', () => {
+  function findings(path, numberedLines) {
+    const lines = numberedLines.map(([number, text]) => ({ number, text }));
+    return checkFile({ path, lines }, DEFAULT_RULES).map((finding) => `${finding.rule}:${finding.line}`);
+  }
+
+  test('flags disclaimers, narration and placeholders in single-line and multi-line docstrings', () => {
+    assert.deepEqual(
+      findings('users.py', lines(
+        'def get_user(user_id):',
+        '    """In a real application you would cache this."""',
+        '    return db.get(user_id)',
+        '',
+        'def get_team(',
+        '    team_id: int,',
+        ') -> Team:',
+        "    '''Load a team.",
+        '',
+        "    Here is the updated function with the retry.",
+        "    '''",
+        '    return db.get(team_id)',
+        '',
+        'class Cache:',
+        '    r"""',
+        '    ... rest of the class remains the same',
+        '    """',
+      )),
+      ['disclaimer-comment:2', 'narration-comment:10', 'placeholder-code:16'],
+    );
+  });
+
+  test('reads a module docstring at the top of the file', () => {
+    assert.deepEqual(
+      findings('tool.py', lines(
+        '#!/usr/bin/env python3',
+        '"""Command line tool.',
+        '',
+        'Note: in production you would want to add proper error handling.',
+        '"""',
+        'import sys',
+      )),
+      ['disclaimer-comment:4'],
+    );
+  });
+
+  test('does not read doctest lines as code', () => {
+    assert.deepEqual(
+      findings('greet.py', lines(
+        'def greet(name):',
+        '    """Greet someone.',
+        '',
+        '    >>> print("here")',
+        '    ... ',
+        '    here',
+        '    """',
+        '    return name',
+      )),
+      [],
+    );
+  });
+
+  test('leaves short docstrings above the code they document alone', () => {
+    assert.deepEqual(
+      findings('text.py', lines(
+        '    def spans(self, spans):',
+        '        """Set spans."""',
+        '        self._spans = spans[:]',
+      )),
+      [],
+    );
+  });
+
+  test('keeps other triple-quoted strings as code', () => {
+    assert.deepEqual(
+      findings('queries.py', lines(
+        'NOTE = """In a real application you would cache this."""',
+        'def run():',
+        '    x = 1',
+        '    """In a real application you would cache this."""',
+        'class A: pass',
+        '"""In a real application you would cache this."""',
+      )),
+      [],
+    );
+  });
+
+  test('does not follow a docstring across a gap in the diff', () => {
+    assert.deepEqual(
+      findings('users.py', [
+        [1, 'def get_user(user_id):'],
+        [2, '    """Load a user.'],
+        [9, '    In a real application you would cache this.'],
+      ]),
+      [],
+    );
+  });
+});
+
 describe('Rust #[cfg(test)] items (#148)', () => {
   function debugLines(numberedLines) {
     const found = checkFile({ path: 'src/lib.rs', lines: numberedLines.map(([number, text]) => ({ number, text })) }, DEFAULT_RULES);
