@@ -11,6 +11,79 @@ test('finds a slash comment after code', () => {
   assert.equal(getComment('x = 1; // hi', 'slash'), 'hi');
 });
 
+test('finds comments after regex with quote characters', () => {
+  assert.equal(
+    getComment(`const quotes = /["']/; // I'll clean this up later`, 'slash'),
+    "I'll clean this up later"
+  );
+});
+
+test('finds comments after regex passed to replace', () => {
+  assert.equal(
+    getComment(
+      `const text = value.replace(/'/g, "x"); // let me escape this`,
+      'slash'
+    ),
+    'let me escape this'
+  );
+});
+
+test('finds comments after regex with slashes inside character classes', () => {
+  assert.equal(
+    getComment(`const pattern = /[/"']/; // character class`, 'slash'),
+    'character class'
+  );
+});
+
+test('finds comments after regex with escaped slashes', () => {
+  assert.equal(
+    getComment(String.raw`const pattern = /foo\/bar/; // escaped slash`, 'slash'),
+    'escaped slash'
+  );
+});
+
+test('finds comments after division', () => {
+  assert.equal(
+    getComment('const half = total / 2; // division', 'slash'),
+    'division'
+  );
+});
+
+test('finds comments after regex following a comma', () => {
+  assert.equal(
+    getComment(`const result = fn(value, /["']/); // after comma`, 'slash'),
+    'after comma'
+  );
+});
+
+test('finds comments after regex following a colon', () => {
+  assert.equal(
+    getComment(`const config = { pattern: /["']/ }; // after colon`, 'slash'),
+    'after colon'
+  );
+});
+
+test('finds comments after regex at the start of a line', () => {
+  assert.equal(
+    getComment(`/["']/; // line start`, 'slash'),
+    'line start'
+  );
+});
+
+test('finds comments after regex following return', () => {
+  assert.equal(
+    getComment(`return /["']/; // returned regex`, 'slash'),
+    'returned regex'
+  );
+});
+
+test('does not mistake division after a property named return for regex', () => {
+  assert.equal(
+    getComment('const half = object.return / 2; // division', 'slash'),
+    'division'
+  );
+});
+
 test('ignores // inside a string', () => {
   assert.equal(getComment('url = "https://a.io"', 'slash'), null);
   assert.equal(getComment("fetch('http://x.io/a') // load", 'slash'), 'load');
@@ -38,4 +111,33 @@ test('finds dash comments', () => {
 test('returns null when there is no comment', () => {
   assert.equal(getComment('const a = b - c;', 'slash'), null);
   assert.equal(getComment('a = b', 'hash'), null);
+});
+test('finds comments after regex following expression operators', () => {
+  const cases = [
+    [`const ok = flag && /["']/.test(s); // after and`, 'after and'],
+    [`const ok = flag || /["']/.test(s); // after or`, 'after or'],
+    [`const ok = !/["']/.test(s); // after not`, 'after not'],
+    [`const f = () => /["']/; // arrow`, 'arrow'],
+    [`const p = c ? /["']/ : /x/; // ternary`, 'ternary'],
+    [`if (typeof x === "string" && /["']/.test(x)) {} // in if`, 'in if'],
+    [`const n = [1, 2][/"'/.test(s) ? 0 : 1]; // index`, 'index'],
+  ];
+
+  for (const [code, expected] of cases) {
+    assert.equal(getComment(code, 'slash'), expected);
+  }
+});
+
+test('finds comments after regex following expression keywords', () => {
+  const cases = [
+    ['typeof /x/.test(s); // typeof', 'typeof'],
+    ['case /x/: break; // case', 'case'],
+    ['throw /x/; // throw', 'throw'],
+    ['yield /x/; // yield', 'yield'],
+    ['await /x/; // await', 'await'],
+  ];
+
+  for (const [code, expected] of cases) {
+    assert.equal(getComment(code, 'slash'), expected);
+  }
 });

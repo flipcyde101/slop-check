@@ -3,7 +3,7 @@
 import { checkCommit, checkFile, MAX_LINE_LENGTH } from './check.js';
 import { enabledRules, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
-import { findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommits, getDiffText, requireCommits } from './git.js';
+import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommits, getDiffText, requireCommits } from './git.js';
 import { getLanguage } from './languages.js';
 import { scoreFindings } from './score.js';
 
@@ -26,6 +26,7 @@ export function runCheck(options) {
   const isChecked = (path) => !isIgnored(path, config) && getLanguage(path) !== null;
 
   let base = null;
+  let baseMissing = false;
   let files;
   let commits = [];
 
@@ -35,7 +36,18 @@ export function runCheck(options) {
     files = parseDiff(getDiffText(root, { mode: 'staged' })).filter((file) => isChecked(file.path));
   } else {
     requireCommits(root);
-    base = options.baseSha ? findBaseFromSha(root, options.baseSha) : findBase(root, options.ref);
+    if (options.baseSha) {
+      base = findBaseFromSha(root, options.baseSha);
+    } else if (options.ref) {
+      base = findBase(root, options.ref);
+    } else {
+      const detected = defaultBaseRef(root);
+      if (detected === null) {
+        baseMissing = true;
+      } else {
+        base = findBase(root, detected);
+      }
+    }
     const diffText = getDiffText(root, { mode: 'branch', base: base ? base.sha : null });
     files = parseDiff(diffText).filter((file) => isChecked(file.path));
     commits = base ? getCommits(root, base.sha) : [];
@@ -53,6 +65,7 @@ export function runCheck(options) {
   const score = scoreFindings(findings, addedLines);
   return {
     base: base ? base.name : null,
+    baseMissing,
     mode: options.mode,
     files: files.length,
     addedLines,

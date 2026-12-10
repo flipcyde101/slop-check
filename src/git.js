@@ -1,7 +1,7 @@
 // Everything slop-check asks git: where the repo is, what the base is, what changed.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const BASE_CANDIDATES = ['origin/main', 'origin/master', 'main', 'master'];
@@ -56,24 +56,30 @@ export function commitExists(cwd, sha) {
   return refExists(cwd, sha);
 }
 
+export function isShallowRepository(cwd) {
+  return git(['rev-parse', '--is-shallow-repository'], cwd).trim() === 'true';
+}
+
 // merge-base fails in a shallow clone when history stops before the fork point.
 function mergeBase(cwd, ref) {
   try {
     return git(['merge-base', 'HEAD', ref], cwd).trim();
   } catch (error) {
-    if (git(['rev-parse', '--is-shallow-repository'], cwd).trim() === 'true') {
+    if (isShallowRepository(cwd)) {
       throw new SlopCheckError(SHALLOW_HINT);
     }
     throw error;
   }
 }
 
-function defaultBaseRef(cwd) {
+export function defaultBaseRef(cwd) {
   try {
     const originHead = git(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], cwd).trim();
-    return originHead.replace('refs/remotes/', '');
+    if (refExists(cwd, originHead)) {
+      return originHead.replace('refs/remotes/', '');
+    }
   } catch {
-    // No origin/HEAD is normal for local-only repos; fall through to the usual names.
+    // No origin/HEAD is normal for local-only repos.
   }
   for (const candidate of BASE_CANDIDATES) {
     if (refExists(cwd, candidate)) {
@@ -147,7 +153,7 @@ export function getAllFiles(cwd, keep) {
     const fullPath = join(cwd, path);
     let stats;
     try {
-      stats = statSync(fullPath);
+      stats = lstatSync(fullPath);
     } catch {
       // Tracked but deleted in the working tree: nothing to read.
       continue;

@@ -66,6 +66,8 @@ npx @tisankan/slop-check
 
 It compares your branch with `main` (or `master`, or `origin/HEAD`) and includes
 uncommitted changes to tracked files. New files count once you `git add` them.
+If it finds none of these bases, it says so on stderr and checks only uncommitted
+changes. Pass the base to check the branch: `slop-check trunk`.
 Needs Node.js 20 or newer. To install it once: `npm i -g @tisankan/slop-check`,
 then run `slop-check`.
 
@@ -130,14 +132,17 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | Input | Default | What it does |
 | --- | --- | --- |
 | `max-score` | empty | Fail the job when the score is above this whole number from 0 to 100. An empty input uses `maxScore` from `.slopcheckrc.json` if set. With neither limit set, scores do not fail the job. |
-| `comment` | `true` | Post one PR comment and update it on every push. `false`, in any case, turns it off. |
-| `annotations` | `true` | Show findings as inline annotations on the diff. |
+| `comment` | `true` | Post one PR comment and update it on every push. Use `on-findings` to skip creating a comment on clean PRs while updating earlier reports, or `false` to disable comments. Takes `true`, `false` or `on-findings`, in any case; any other value fails the job. |
+| `annotations` | `true` | Show findings as inline annotations on the diff. Takes `true` or `false`, in any case; any other value fails the job. |
 | `github-token` | `github.token` | Token used for the comment. |
 
 Outputs: `score`, `findings` (the number of findings) and `label` (for example
 `Mostly human`). Give the step an `id`, such as `id: slop`, to read them in later
 steps as `${{ steps.slop.outputs.score }}`. Pull requests from forks get a
 read-only token, so they get the job summary but no comment.
+
+The Action exits 1 when the score exceeds the configured limit and 2 for
+invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 
 ## Rules: what slop-check flags
 
@@ -172,11 +177,14 @@ slop-check checks these languages and file types:
 | Text | Markdown, MDX and plain text, checked for buzzwords only |
 
 A few rules need to understand the code itself. `empty-catch` knows
-`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C# and PHP, plus Python
-`except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape` covers
-TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby `binding.pry`,
-`binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and Python
-`print(f"{x=}")` and `print("here")`, each only in its own language. Files in other languages are skipped.
+`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C#, C++, Dart and PHP,
+plus Python `except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape`
+covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
+`binding.pry`, `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
+Python `print(f"{x=}")` and `print("here")`, each only in its own language.
+Ruby checks also cover `Rakefile`, `Gemfile`, `.rake`, `.gemspec` and `.ru`
+files, and PHP checks also cover `.phtml` templates. Files in other languages
+are skipped.
 
 ## Quiet on human code
 
@@ -197,7 +205,7 @@ also why AI credit lines in commits are off by default: many teams require them.
 
 ## Config
 
-Optional `.slopcheckrc.json` in the repo root. Command line flags win over it.
+Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A broken config (bad JSON, a non-object, or an invalid `maxScore`) is a usage error: slop-check exits `2` instead of running with defaults. Unknown keys, unknown rule names, and a wrong type for `rules` or `ignore` only give a warning.
 
 ```json
 {
@@ -215,7 +223,7 @@ at any depth.
 On the command line, `--ignore <glob>` adds a pattern on top of this list. Repeat
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
 
-Dependencies, build output, lockfiles and minified files are skipped already.
+Dependencies, build output, lockfiles, minified files and generated code (`*.pb.go`, `*_pb2.py`, `*.g.dart`, `*.freezed.dart`) are skipped already.
 Add `slop-check-ignore` anywhere on a line to skip that line.
 
 ## Git pre-commit hook
@@ -232,7 +240,7 @@ To use slop-check with the [pre-commit](https://pre-commit.com) framework, add t
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.3.0
+    rev: v1.4.0
     hooks:
       - id: slop-check
         args: [--max-score, '30']
@@ -240,7 +248,18 @@ repos:
 
 The hook checks the staged diff itself, so it does not need filenames passed by pre-commit.
 With these arguments, it blocks the commit when the score exceeds 30. Without a
-score limit in the hook arguments or project configuration, it only reports findings.
+score limit in the hook arguments or project configuration, it only reports findings,
+and because the hook then always exits 0, pre-commit hides its output. To see the
+findings without a score limit, set `verbose: true` on the hook:
+
+```yaml
+repos:
+  - repo: https://github.com/tisankanj/slop-check
+    rev: v1.4.0
+    hooks:
+      - id: slop-check
+        verbose: true
+```
 
 ## All options
 
@@ -258,10 +277,12 @@ slop-check [base]          check the current branch against base
   -v, --version            show the version
 ```
 
-Exit codes: `0` done, `1` score above `--max-score`, `2` usage or git error.
+Exit codes: `0` done, `1` score above `--max-score`, `2` usage, git error, or a broken `.slopcheckrc.json`.
 
-`--json` prints `{ score, label, base, mode, files, addedLines, findings }`. Each
-finding has `rule`, `weight`, `message`, and either `file` and `line` or `commit`.
+`--json` prints `{ score, label, maxScore, passed, base, mode, files, addedLines, findings }`.
+`maxScore` is the active score limit (`number` or `null`) and `passed` is `true` when the
+score does not exceed it. Each finding has `rule`, `weight`, `message`, and either `file`
+and `line` or `commit`.
 
 ## FAQ
 
@@ -345,8 +366,22 @@ Thank you to everyone who has made slop-check better:
 [Haekal Sandewang](https://github.com/kalongol),
 [viditsharma1405](https://github.com/viditsharma1405),
 [90053Ayush2007](https://github.com/90053Ayush2007),
-[Ammar Elkhateeb](https://github.com/AmmarBasha2011) and
-[isodev](https://github.com/iyazici00).
+[Ammar Elkhateeb](https://github.com/AmmarBasha2011),
+[isodev](https://github.com/iyazici00),
+[Panda](https://github.com/PandaHUN777),
+[Mrityunjay Tiwari](https://github.com/mrityunjay5004),
+[Rachita Laad](https://github.com/RACHITALAAD),
+[MOHAMED NDOUMGHAR](https://github.com/mndoumghar),
+[RyZe](https://github.com/ryzetv7505),
+[Belal Embaby](https://github.com/Bembaby),
+[Lucas Longo](https://github.com/monchorox),
+[yztutu](https://github.com/yztutu),
+[Shahid Shamim Shah](https://github.com/imshah-id),
+[KiranSinha](https://github.com/KiranSinha872),
+[Tanveer Singh](https://github.com/tanveerchana),
+[Tira](https://github.com/dongheun89),
+[LittlePhantom20](https://github.com/Phantom6Paradise7) and
+[Hemino](https://github.com/miscos330).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
