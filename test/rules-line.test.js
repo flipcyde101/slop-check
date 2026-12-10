@@ -169,6 +169,12 @@ describe('narration-comment', () => {
     assertFlags('narration-comment', 'a.js', "// I'll update the timeout handler next");
     assertFlags('narration-comment', 'a.js', "// I've also added a null check");
     assertFlags('narration-comment', 'a.js', '// I have now renamed the handler');
+    assertFlags('narration-comment', 'a.js', "// Here's the updated function");
+    assertFlags('narration-comment', 'a.js', '// Sure! Here is the fixed version');
+    assertFlags('narration-comment', 'a.js', '// Certainly, this handles the edge case');
+    assertFlags('narration-comment', 'a.js', '// Hope this helps');
+    assertFlags('narration-comment', 'a.py', '# Here is the corrected code');
+    assertFlags('narration-comment', 'a.js', '// Feel free to modify this as needed');
     assertFlags('narration-comment', 'a.js', "// I'll now add the retry");
   });
   test('leaves normal comments alone', () => {
@@ -187,6 +193,7 @@ describe('narration-comment', () => {
     assertClean('narration-comment', 'a.js', '// Now we save');
     assertClean('narration-comment', 'build.sh', '# Step 1: build');
     assertClean('narration-comment', 'a.js', '// Step 1: parse');
+    assertClean('narration-comment', 'a.js', "// Here's the thing about timezones");
   });
 });
 

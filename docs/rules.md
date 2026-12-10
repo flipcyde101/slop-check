@@ -202,7 +202,7 @@ Medium. On by default.
 
 Catches comments where the assistant talks to the person who prompted it:
 `// Let me ...`, `// I've added ...`, `// I'll add ...`, `// As requested, ...`,
-`// Now let's ...`, `// Step 1: ...`.
+`// Now let's ...`, `// Here's the updated ...`, `// Hope this helps`.
 
 Why: the comment was written for the chat, not for the next reader.
 
