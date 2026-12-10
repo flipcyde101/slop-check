@@ -152,3 +152,20 @@ test('finds comments after regex following expression keywords', () => {
     assert.equal(getComment(code, 'slash'), expected);
   }
 });
+
+test('finds Rust comments after a lifetime', () => {
+  assert.equal(
+    getComment("fn first<'a>(items: &'a [u8]) -> &'a u8 { // Updated to use slices", 'slash', 'rs'),
+    'Updated to use slices',
+  );
+  assert.equal(
+    getComment("fn get<'static>(key: &'static str) { // load", 'slash', 'rs'),
+    'load',
+  );
+});
+
+test('Rust character literals do not start a comment', () => {
+  assert.equal(getComment("let slash = '/'; // divide", 'slash', 'rs'), 'divide');
+  assert.equal(getComment(String.raw`let quote = '\''; // escaped`, 'slash', 'rs'), 'escaped');
+  assert.equal(getComment("let slash = '/';", 'slash', 'rs'), null);
+});

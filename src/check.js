@@ -8,8 +8,8 @@ import { RULES } from './rules.js';
 export const MAX_LINE_LENGTH = 1000;
 const IGNORE_MARKER = 'slop-check-ignore';
 
-function commentOf(text, style) {
-  return style === 'text' ? null : getComment(text, style);
+function commentOf(text, style, extension) {
+  return style === 'text' ? null : getComment(text, style, extension);
 }
 
 function cleanBlockLine(text) {
@@ -81,7 +81,7 @@ function readComments(lines, style, extension = '') {
     // (`price` then `* quantity`), since a comment block would have opened above it (#34).
     // With no code line above, it may sit inside a block the change did not touch.
     const starIsCode = style === 'slash' && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
-    const comment = commentOf(starIsCode ? line.text.replace('*', ' ') : line.text, style);
+    const comment = commentOf(starIsCode ? line.text.replace('*', ' ') : line.text, style, extension);
     const markers = { slash: ['//', '/*'], hash: ['#'], dash: ['--'], text: [] }[style];
     const startsWithMarker = markers.some((marker) => trimmed.startsWith(marker))
       || (style === 'slash' && !starIsCode && BLOCK_LINE_STAR.test(trimmed));
