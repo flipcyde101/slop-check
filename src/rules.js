@@ -54,10 +54,11 @@ const NARRATION_PAST_VERBS = 'added|updated|fixed|removed|changed|implemented|cr
 const NARRATION_FUTURE_VERBS = 'add|update|fix|remove|change|implement|create|refactor|modify|replace|move|adjust|ensure|handle|wrap|extract|simplify|clean|restore|rewrite|switch|introduce|make|rename|convert|include|optimize|correct|improve';
 // The assistant often puts a word such as "also" or "now" before the verb.
 const NARRATION_FILLER = String.raw`(?:(?:also|now|just|gone ahead and)\s+)?`;
-// Chat-answer openers are kept narrow: "here's the updated ..." is narration,
-// but "here's the thing ..." is ordinary writing for the next reader.
+// Chat-answer openers are kept narrow: "here's the updated function" is narration,
+// but "here's the thing ..." and "here is the complete description" are ordinary
+// writing. "Sure," alone also starts a wrapped line such as "(make) sure, ...".
 const NARRATION = new RegExp(
-  String.raw`^(?:let me\b|now let[’']s|as requested|as you requested|(?:i[’']ve|i have)\s+${NARRATION_FILLER}(?:${NARRATION_PAST_VERBS})\b|i[’']ll\s+${NARRATION_FILLER}(?:${NARRATION_FUTURE_VERBS})\b|here(?:[’']s| is) the (?:updated|fixed|corrected|complete|full|final|refactored)\b|sure[!,]|certainly[!,]|hope this helps\b|feel free to (?:modify|adjust|change)\b)`,
+  String.raw`^(?:let me\b|now let[’']s|as requested|as you requested|(?:i[’']ve|i have)\s+${NARRATION_FILLER}(?:${NARRATION_PAST_VERBS})\b|i[’']ll\s+${NARRATION_FILLER}(?:${NARRATION_FUTURE_VERBS})\b|here(?:[’']s| is) the (?:updated|fixed|corrected|complete|full|final|refactored) (?:code|version|function|file|implementation|component|class|method|script|snippet)\b|sure(?:!|,\s+here\b)|certainly[!,]|hope this helps\b|feel free to (?:modify|adjust|change)\b)`,
   'i',
 );
 
