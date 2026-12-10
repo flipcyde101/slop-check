@@ -145,9 +145,11 @@ function shortenReport(findings) {
 }
 
 // A second step checking another folder keeps its own PR comment, so the
-// marker names the folder. The path is encoded so it cannot close the comment.
-function commentMarker(workingDirectory) {
-  return workingDirectory ? `<!-- slop-check: ${encodeURIComponent(workingDirectory)} -->` : MARKER;
+// marker names the folder. It is the resolved path inside the workspace, so
+// `app`, `./app` and `app/` share one comment, and `.` shares the plain one.
+// The path is encoded so it cannot close the comment.
+function commentMarker(folder) {
+  return folder ? `<!-- slop-check: ${encodeURIComponent(folder)} -->` : MARKER;
 }
 
 function buildReport(result, marker = MARKER) {
@@ -252,9 +254,11 @@ async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissi
   return response.ok ? null : response.status;
 }
 
+// Returns the folder to check and its path inside the workspace, with `/`
+// separators ('' for the workspace itself).
 function resolveWorkingDirectory(cwd, workingDirectory) {
   if (!workingDirectory) {
-    return cwd;
+    return { dir: cwd, folder: '' };
   }
   const workspace = realpathSync(cwd);
   const resolved = resolve(workspace, workingDirectory);
@@ -271,7 +275,7 @@ function resolveWorkingDirectory(cwd, workingDirectory) {
   if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
     throw new SlopCheckError(`working-directory "${workingDirectory}" is outside the workspace`);
   }
-  return real;
+  return { dir: real, folder: inside.split(sep).join('/') };
 }
 
 export async function runAction({ env, fetchFn, cwd }) {
@@ -280,6 +284,7 @@ export async function runAction({ env, fetchFn, cwd }) {
 
   let result;
   let config;
+  let folder;
   try {
     const validMaxScore = Number.isInteger(inputs.maxScore) && inputs.maxScore >= 0 && inputs.maxScore <= 100;
     if (inputs.maxScore !== null && !validMaxScore) {
@@ -291,7 +296,9 @@ export async function runAction({ env, fetchFn, cwd }) {
     if (inputs.annotations === null) {
       throw new SlopCheckError('annotations must be true or false');
     }
-    const workdir = resolveWorkingDirectory(cwd, inputs.workingDirectory);
+    const workingDirectory = resolveWorkingDirectory(cwd, inputs.workingDirectory);
+    const workdir = workingDirectory.dir;
+    folder = workingDirectory.folder;
     const root = findRepoRoot(workdir);
     config = loadConfig(root);
     for (const warning of config.warnings) {
@@ -316,7 +323,7 @@ export async function runAction({ env, fetchFn, cwd }) {
   if (inputs.annotations) {
     writeAnnotations(result.findings);
   }
-  const marker = commentMarker(inputs.workingDirectory);
+  const marker = commentMarker(folder);
   const report = buildReport(result, marker);
   if (env.GITHUB_STEP_SUMMARY) {
     appendFileSync(env.GITHUB_STEP_SUMMARY, report);

@@ -7,6 +7,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- The Action's PR comment marker for `working-directory` is built from the folder's path inside the
+  workspace, so `app`, `./app` and `app/` update one comment, and `.` uses the same comment as an
+  empty input. The README and `action.yml` now say the input does not narrow the check to part of a
+  repository ([#162](https://github.com/tisankanj/slop-check/issues/162)).
 - More generated files are skipped by name: `*_pb2_grpc.py` and the Dart files `*.pb.dart`, `*.pbenum.dart`,
   `*.pbgrpc.dart` and `*.pbjson.dart`. A Go file whose header holds the generated-code marker
   (`// Code generated ... DO NOT EDIT.`) is skipped too, whatever its name, so `stringer`, `mockgen`,

@@ -10,7 +10,7 @@ inputs:
     required: false
     default: ''
   working-directory:
-    description: Folder inside the workspace to check, for repos checked out into a subfolder. Empty checks the workspace itself. A path outside the workspace fails the job.
+    description: Folder inside the workspace that holds the repository to check, for a repository checked out with actions/checkout path. It does not narrow the check to part of a repository; the whole repository that holds the folder is checked. Empty uses the workspace itself. A path outside the workspace fails the job.
     required: false
     default: ''
   comment:
