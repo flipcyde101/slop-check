@@ -16,6 +16,10 @@ function cleanBlockLine(text) {
   return text.trim().replace(/^\/?\*+/, '').replace(/\*\/\s*$/, '').trim();
 }
 
+// The `*` that starts a line, after its indent. Only this one is blanked: a later `*`
+// on the line (`* quantity * 2`) is part of the code. A space keeps the columns.
+const LEADING_STAR = /^(\s*)\*/;
+
 const PERL_EXTENSIONS = new Set(['pl', 'pm']);
 const POD_START = /^=[A-Za-z]/;
 const POD_END = /^=cut(?:\s|$)/;
@@ -190,7 +194,7 @@ function readComments(lines, style, extension = '') {
     // (`price` then `* quantity`), since a comment block would have opened above it (#34).
     // With no code line above, it may sit inside a block the change did not touch.
     const starIsCode = style === 'slash' && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
-    const comment = commentOf(starIsCode ? line.text.replace('*', ' ') : line.text, style, extension);
+    const comment = commentOf(starIsCode ? line.text.replace(LEADING_STAR, '$1 ') : line.text, style, extension);
     const markers = { slash: ['//', '/*'], hash: ['#'], dash: ['--'], text: [] }[style];
     const startsWithMarker = markers.some((marker) => trimmed.startsWith(marker))
       || (style === 'slash' && !starIsCode && BLOCK_LINE_STAR.test(trimmed));
