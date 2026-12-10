@@ -31,6 +31,19 @@ function bracketDepth(code) {
   return (bare.match(/[([{]/g) || []).length - (bare.match(/[)\]}]/g) || []).length;
 }
 
+// Returns the triple quote a line leaves open, or null when every one it opens is closed.
+function openTripleQuote(code) {
+  let open = null;
+  for (const match of code.matchAll(/"""|'''/g)) {
+    if (open === null) {
+      open = match[0];
+    } else if (match[0] === open) {
+      open = null;
+    }
+  }
+  return open;
+}
+
 // Python explains itself in docstrings, not only `#` comments (#38). A triple-quoted
 // string right after a `def` or `class` header, or at the top of a module, is read as
 // a comment, so the comment rules see it. Doctest lines (`>>>`, and `...` right after
@@ -43,6 +56,9 @@ function pythonDocstrings() {
   let header = false;
   let depth = 0;
   let example = false;
+  // The quote of a triple-quoted string that is code, such as `SQL = """`. Its lines
+  // are text, so a `class Foo:` line inside it is not a header.
+  let codeQuote = null;
 
   // A `...` line continues a doctest only right below a `>>>` line; elsewhere it is
   // prose, such as "... rest of the class remains the same".
@@ -58,6 +74,7 @@ function pythonDocstrings() {
   return (line, contiguous, trimmed) => {
     if (!contiguous) {
       quote = null;
+      codeQuote = null;
       header = false;
       example = false;
       allowed = line.number === 1;
@@ -68,6 +85,13 @@ function pythonDocstrings() {
         quote = null;
       }
       return docstringEntry(end === -1 ? line.text : line.text.slice(0, end));
+    }
+    if (codeQuote) {
+      if (line.text.includes(codeQuote)) {
+        codeQuote = null;
+      }
+      allowed = false;
+      return null;
     }
     const open = allowed ? DOCSTRING_OPEN.exec(trimmed) : null;
     if (open) {
@@ -81,6 +105,7 @@ function pythonDocstrings() {
     // brackets close; it may span lines, and `class A: pass` holds its body on one line.
     if (trimmed !== '' && !trimmed.startsWith('#')) {
       const code = trimmed.replace(/\s+#.*$/, '');
+      codeQuote = openTripleQuote(code);
       if (PYTHON_HEADER.test(trimmed)) {
         header = true;
         depth = 0;
@@ -279,7 +304,10 @@ export function checkFile(file, enabled) {
     }
 
     const previous = file.lines[i - 1];
-    const previousIsComment = Boolean(previous && previous.number === line.number - 1 && comments[i - 1].isCommentLine);
+    // A `#` comment right below a docstring starts its own comment; it does not
+    // continue the docstring.
+    const belowDocstring = i > 0 && comments[i - 1].isDocstring && !comments[i].isDocstring;
+    const previousIsComment = Boolean(previous && previous.number === line.number - 1 && comments[i - 1].isCommentLine && !belowDocstring);
     let activeInfo = comments[i].isDoc ? docInfo : info;
     let activeRules = comments[i].isDoc ? docRules : rules;
     if (testLines.has(i)) {

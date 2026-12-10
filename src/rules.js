@@ -499,7 +499,9 @@ export const RULES = [
     scope: 'line',
     message: 'Comments describe the code, not your edit. Put history in the commit.',
     appliesTo: isCodeFile,
-    check: (ctx) => ctx.comment !== null && !ctx.previousIsComment && isHistoryComment(ctx.comment),
+    // A docstring may record API history on purpose, such as the text under a
+    // Sphinx `.. versionchanged::` line.
+    check: (ctx) => ctx.comment !== null && !ctx.isDocstring && !ctx.previousIsComment && isHistoryComment(ctx.comment),
   },
   {
     id: 'narration-comment',

@@ -433,6 +433,45 @@ describe('Python docstrings (#38)', () => {
     );
   });
 
+  test('reads a # comment below a docstring as a new comment', () => {
+    assert.deepEqual(
+      findings('settings.py', lines(
+        'def load(path):',
+        '    """Load the settings."""',
+        '    # Parse the config file',
+        '    config = parse_config_file(path)',
+      )),
+      ['restating-comment:3'],
+    );
+  });
+
+  test('leaves version notes in a docstring alone', () => {
+    assert.deepEqual(
+      findings('client.py', lines(
+        'class Client:',
+        '    """An API client.',
+        '',
+        '    .. versionchanged:: 2.0',
+        '',
+        '        Added support for async transports.',
+        '    """',
+      )),
+      [],
+    );
+  });
+
+  test('does not read a header inside a code string as a docstring header', () => {
+    assert.deepEqual(
+      findings('gen.py', lines(
+        'TEMPLATE = """',
+        'class Foo:',
+        '"""',
+        'print("here")',
+      )),
+      ['debug-leftover:4'],
+    );
+  });
+
   test('does not follow a docstring across a gap in the diff', () => {
     assert.deepEqual(
       findings('users.py', [
