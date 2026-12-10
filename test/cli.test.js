@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,8 +46,13 @@ test('a dirty branch prints the score and exits 0', (t) => {
 });
 
 test('--max-score fails when the score is above it', (t) => {
-  assert.equal(run(makeDirtyBranch(t), ['--max-score', '0']).code, 1);
-  assert.equal(run(makeDirtyBranch(t), ['--max-score', '25']).code, 0);
+  const fail = run(makeDirtyBranch(t), ['--max-score', '0']);
+  assert.equal(fail.code, 1);
+  assert.match(fail.stdout, /Score 25 is above the limit of 0\./);
+
+  const pass = run(makeDirtyBranch(t), ['--max-score', '25']);
+  assert.equal(pass.code, 0);
+  assert.doesNotMatch(pass.stdout, /above the limit/);
 });
 
 test('--max-score only accepts digits', (t) => {
@@ -62,9 +67,24 @@ test('--max-score only accepts digits', (t) => {
 });
 
 test('--json prints parseable JSON', (t) => {
-  const parsed = JSON.parse(run(makeDirtyBranch(t), ['--json']).stdout);
+  const dir = makeDirtyBranch(t);
+  const parsed = JSON.parse(run(dir, ['--json']).stdout);
   assert.equal(parsed.score, 25);
+  assert.equal(parsed.maxScore, null);
+  assert.equal(parsed.passed, true);
   assert.equal(parsed.findings[0].rule, 'empty-catch');
+
+  const failing = run(dir, ['--max-score', '10', '--json']);
+  assert.equal(failing.code, 1);
+  const failJson = JSON.parse(failing.stdout);
+  assert.equal(failJson.maxScore, 10);
+  assert.equal(failJson.passed, false);
+
+  const passing = run(dir, ['--max-score', '25', '--json']);
+  assert.equal(passing.code, 0);
+  const passJson = JSON.parse(passing.stdout);
+  assert.equal(passJson.maxScore, 25);
+  assert.equal(passJson.passed, true);
 });
 
 test('--badge prints only the badge', (t) => {
@@ -111,12 +131,31 @@ test('maxScore from config is used and the flag wins', (t) => {
   assert.equal(run(dir, ['--max-score', '50']).code, 0);
 });
 
+test('the CLI honours maxScore from a config with a UTF-8 BOM', (t) => {
+  const dir = makeDirtyBranch(t);
+  writeFileSync(join(dir, '.slopcheckrc.json'), '\uFEFF{"maxScore": 0}');
+  const { code, stderr } = run(dir, []);
+  assert.equal(code, 1);
+  assert.equal(stderr, '');
+});
+
 test('config warnings go to stderr', (t) => {
   const dir = makeDirtyBranch(t);
   writeFileSync(join(dir, '.slopcheckrc.json'), '{ "rules": { "nope": "off" } }');
   const { stderr, code } = run(dir, []);
   assert.equal(code, 0);
   assert.match(stderr, /slop-check: warning: unknown rule "nope"/);
+});
+
+test('a broken config stops the run with exit 2', (t) => {
+  const dir = makeDirtyBranch(t);
+  for (const content of ['{ "maxScore": 0, }', '{ "maxScore": "0" }']) {
+    writeFileSync(join(dir, '.slopcheckrc.json'), content);
+    const { code, stdout, stderr } = run(dir, []);
+    assert.equal(code, 2, content);
+    assert.equal(stdout, '');
+    assert.match(stderr, /slop-check: error: .*\.slopcheckrc\.json/);
+  }
 });
 
 test('--ignore skips matching paths in addition to config ignore', (t) => {
@@ -146,4 +185,59 @@ test('an unexpected crash exits 2 and still prints its stack trace', (t) => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /ENOENT/);
   assert.match(result.stderr, /at readVersion/);
+});
+
+// Runs slop-check on a large report and closes the pipe after the first chunk,
+// like `slop-check ... | head -1`. Resolves to the exit code and stderr.
+async function runWithClosedPipe(t, extraArgs) {
+  const dir = makeRepo(t);
+  // Enough output that the report is still being written after the reader leaves.
+  commitFile(dir, 'big.js', 'try {\n  run();\n} catch (e) {}\n'.repeat(3000));
+
+  const child = spawn(process.execPath, [BIN, '--all', '--json', ...extraArgs], { cwd: dir });
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  child.stdout.once('data', () => child.stdout.destroy());
+  const code = await new Promise((resolve) => child.on('close', resolve));
+  return { code, stderr };
+}
+
+test('a closed stdout pipe ends the run quietly with exit 0', async (t) => {
+  const { code, stderr } = await runWithClosedPipe(t, []);
+
+  assert.equal(code, 0);
+  assert.equal(stderr, '');
+});
+
+test('a closed stdout pipe keeps exit 1 when the score is above --max-score', async (t) => {
+  const { code, stderr } = await runWithClosedPipe(t, ['--max-score', '0']);
+
+  assert.equal(code, 1);
+  assert.equal(stderr, '');
+});
+
+test('warns on stderr and in text scope when no base branch is found', (t) => {
+  const dir = makeTempDir(t, 'slop-check-trunk-');
+  const gitOpts = { cwd: dir, encoding: 'utf8' };
+  spawnSync('git', ['init', '-b', 'trunk'], gitOpts);
+  spawnSync('git', ['config', 'user.email', 'test@example.com'], gitOpts);
+  spawnSync('git', ['config', 'user.name', 'Test'], gitOpts);
+  commitFile(dir, 'base.js', 'export const ok = 1;\n');
+  spawnSync('git', ['checkout', '-b', 'feature'], gitOpts);
+  commitFile(dir, 'a.js', 'const a = 1;\n// ... existing code ...\n');
+
+  const noBase = run(dir, []);
+  assert.equal(noBase.code, 0);
+  assert.match(noBase.stderr, /no base branch found, checking uncommitted changes only/i);
+  assert.match(noBase.stderr, /slop-check trunk/);
+  assert.match(noBase.stdout, /uncommitted changes \(no base branch found\)/);
+
+  const withBase = run(dir, ['trunk']);
+  assert.equal(withBase.code, 0);
+  assert.equal(withBase.stderr, '');
+  assert.match(withBase.stdout, /changes since trunk/);
+  assert.match(withBase.stdout, /placeholder-code/);
 });

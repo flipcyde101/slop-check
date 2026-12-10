@@ -45,6 +45,35 @@ test('branch mode finds only lines added on the branch', (t) => {
   assert.equal(result.addedLines, 2);
 });
 
+test('branch mode falls back when origin/HEAD points to a deleted branch', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'update-ref', 'refs/remotes/origin/master', 'HEAD');
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master');
+  commitFile(dir, 'old.js', 'debugger;\n');
+  git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(dir, 'update-ref', '-d', 'refs/remotes/origin/master');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'new.js', 'debugger;\n');
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.equal(result.base, 'origin/main');
+  assert.deepEqual(result.findings.map((f) => f.file), ['new.js']);
+});
+
+test('branch mode still prefers a valid remote default branch', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  commitFile(dir, 'old.js', 'debugger;\n');
+  git(dir, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD');
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'new.js', 'debugger;\n');
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.equal(result.base, 'origin/trunk');
+  assert.deepEqual(result.findings.map((f) => f.file), ['new.js']);
+});
+
 test('branch mode includes uncommitted changes to tracked files', (t) => {
   const dir = makeRepo(t);
   git(dir, 'checkout', '-q', '-b', 'feature');
@@ -206,4 +235,23 @@ test('branch mode flags empty Go if err != nil block and ignores handled errors'
   );
   const result = runCheck({ cwd: dir, mode: 'branch' });
   assert.deepEqual(result.findings.map((f) => [f.rule, f.file, f.line]), [['empty-catch', 'main.go', 4]]);
+});
+
+test('all and branch modes skip tracked symlinks to source files', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'real.js'), 'const a = 1;\ndebugger;\n');
+  symlinkSync('real.js', join(dir, 'link.js'));
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'feat: add file and symlink');
+
+  const all = runCheck({ cwd: dir, mode: 'all' });
+  assert.deepEqual(all.findings.map((f) => [f.rule, f.file, f.line]), [['debug-leftover', 'real.js', 2]]);
+  assert.equal(all.files, 2);
+  assert.equal(all.addedLines, 3);
+
+  const branch = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(branch.findings.map((f) => [f.rule, f.file, f.line]), [['debug-leftover', 'real.js', 2]]);
+  assert.equal(branch.files, 1);
+  assert.equal(branch.addedLines, 2);
 });
