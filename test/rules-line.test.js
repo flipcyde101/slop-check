@@ -198,6 +198,11 @@ describe('narration-comment', () => {
     assertClean('narration-comment', 'build.sh', '# Step 1: build');
     assertClean('narration-comment', 'a.js', '// Step 1: parse');
     assertClean('narration-comment', 'a.js', "// Here's the thing about timezones");
+    // The second line of a wrapped "make sure" / "not sure", and plain documentation (#161).
+    assertClean('narration-comment', 'aom_codec.h', '// sure, DO NOT use experimental features.');
+    assertClean('narration-comment', 'Bounds.h', '/// sure, this function returns "false".');
+    assertClean('narration-comment', 'gstdio.h', '* Sure, it would be nicer to use a struct here');
+    assertClean('narration-comment', 'extractdoc.go', '// Here is the complete description of the tool.');
   });
 });
 

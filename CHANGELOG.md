@@ -16,6 +16,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   (`// Converted to UTC before we compare`), and `disclaimer-comment` no longer flags
   advice to the caller or a fake in a test file
   ([#77](https://github.com/tisankanj/slop-check/issues/77)).
+- `narration-comment` reads `Sure` as a chat opener only as `Sure!` or `Sure, here`, and
+  `Here's the updated ...` only before a code noun such as `function` or `version`, so the
+  wrapped second line of a "make sure" comment and `// Here is the complete description...`
+  stay clean ([#161](https://github.com/tisankanj/slop-check/issues/161)).
 
 ## [1.4.0] - 2026-12-09
 
