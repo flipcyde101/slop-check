@@ -148,6 +148,10 @@ describe('change-history-comment', () => {
     assertFlags('change-history-comment', 'a.js', '// Added error handling');
     assertFlags('change-history-comment', 'a.py', '# Fixed the bug where');
     assertFlags('change-history-comment', 'a.js', '// New: retry');
+    assertFlags('change-history-comment', 'a.js', '// Converted to use the shared clock');
+    assertClean('change-history-comment', 'a.js', '// Converted to UTC before we compare');
+    assertClean('change-history-comment', 'a.js', '// Moved to the end of the queue');
+    assertClean('change-history-comment', 'a.js', '// Switched from polling to events once the socket is open');
   });
   test('leaves comments about the code alone', () => {
     assertClean('change-history-comment', 'a.js', '// Added items stay in the queue until flush');
@@ -204,6 +208,10 @@ describe('disclaimer-comment', () => {
     assertFlags('disclaimer-comment', 'a.js', '// This is a simplified version');
     assertFlags('disclaimer-comment', 'a.js', '// You may want to add logging');
     assertFlags('disclaimer-comment', 'a.js', '// In production you would use a queue');
+    assertFlags('disclaimer-comment', 'a.js', '// This is a mock of the payment API');
+    assertClean('disclaimer-comment', 'a.js', '// You may want to call close() afterwards');
+    assertClean('disclaimer-comment', 'a.js', '// This is a simple wrapper around fetch');
+    assertClean('disclaimer-comment', 'a.test.js', '// This is a mock of the payment API');
   });
   test('leaves explanations alone (calibration)', () => {
     assertClean('disclaimer-comment', 'a.js', '// Without this you would need to');

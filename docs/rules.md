@@ -181,7 +181,9 @@ Medium. On by default.
 
 Catches comments that start by describing the edit: `// Updated to use ...`,
 `// Changed from ...`, `// Added error handling`, `// Fixed the bug where ...`,
-`// New: ...`.
+`// New: ...`. `// Switched`, `// Moved` and `// Converted` count only together with
+what the edit is for (`// Converted to use ...`), because `// Converted to UTC before
+we compare` describes the value.
 
 Why: the next reader needs to know what the code does, not what it used to do.
 That history belongs in the commit message.
@@ -223,7 +225,9 @@ Medium. On by default.
 
 Catches comments such as `// In a real application you would ...`,
 `// For demonstration purposes`, `// This is a simplified version`,
-`// You may want to add ...`, `// In production you would ...`.
+`// You may want to add ...`, `// In production you would ...`. `// You may want to
+call ...` without a word such as `add`, `harden` or `replace` is advice to the caller,
+and `// This is a mock ...` in a test file labels a fake, so neither is flagged.
 
 Why: this is production code. If the thing matters, do it now or open an issue.
 

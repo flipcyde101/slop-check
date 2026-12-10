@@ -40,7 +40,10 @@ const DEBUG_BY_EXTENSION = {
 
 const TYPESCRIPT_ESCAPES = [/\bas any\b/, /:\s*any\b(?![\w$])/];
 
-const HISTORY_CHANGE = /^(?:updated|changed|modified|refactored|replaced|switched|moved|converted)\s+(?:to|from)\b/i;
+const HISTORY_CHANGE = /^(?:updated|changed|modified|refactored|replaced)\s+(?:to|from)\b/i;
+// A past participle also describes the state of a value ("Converted to UTC before we compare"),
+// so these three count as an edit only when they name what the edit is for.
+const HISTORY_SWAP = /^(?:switched|moved|converted)\s+(?:to|from)\s+(?:use|using|the new)\b/i;
 const HISTORY_VERB = /^(?:updated|changed|modified|added|removed|replaced|refactored|fixed)\s+([a-z]\S*)(?:\s+(\S+))?/i;
 const HISTORY_NEXT_WORDS = [
   'the', 'a', 'an', 'this', 'that', 'support', 'proper', 'missing', 'new', 'unused', 'extra',
@@ -61,10 +64,13 @@ const NARRATION = new RegExp(
 const DISCLAIMERS = [
   /\bin a real(?:[- ]world)? (?:app|application|project|scenario|system|implementation)\b/i,
   /\bfor (?:demo|demonstration|illustration|illustrative|example) purposes\b/i,
-  /\bthis is a (?:simplified|basic|simple|naive|mock|placeholder)\b/i,
-  /\byou (?:may|might) want to\b/i,
+  /\bthis is a (?:simplified|basic|simple|naive) (?:version|implementation|example)\b/i,
+  /\byou (?:may|might) want to (?:add|harden|replace)\b/i,
   /\bin production,? you (?:would|should|might)\b/i,
 ];
+// A test file labels its fake with these words, which is why the rule skips them there.
+// The same words in production code are still a disclaimer.
+const TEST_DISCLAIMERS = [/\bthis is a (?:mock|placeholder)\b/i];
 
 const PLACEHOLDER_VALUES = [
   /your[-_ ]?(?:api[-_ ]?key|secret|token|password)[-_ ]?here/i,
@@ -195,7 +201,7 @@ function withoutStrings(text) {
 }
 
 function isHistoryComment(comment) {
-  if (/^new:/i.test(comment) || HISTORY_CHANGE.test(comment)) {
+  if (/^new:/i.test(comment) || HISTORY_CHANGE.test(comment) || HISTORY_SWAP.test(comment)) {
     return true;
   }
   const match = HISTORY_VERB.exec(comment);
@@ -505,7 +511,8 @@ export const RULES = [
     scope: 'line',
     message: 'If it matters in production, do it now or open an issue.',
     appliesTo: isCodeFile,
-    check: (ctx) => ctx.comment !== null && matchesAny(ctx.comment, DISCLAIMERS),
+    check: (ctx) => ctx.comment !== null && (matchesAny(ctx.comment, DISCLAIMERS)
+      || (!ctx.file.isTest && matchesAny(ctx.comment, TEST_DISCLAIMERS))),
   },
   {
     id: 'placeholder-value',
