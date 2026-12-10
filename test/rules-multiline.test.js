@@ -283,6 +283,21 @@ describe('restating-comment', () => {
   });
 });
 
+describe('lines that start with * outside a block comment (#34)', () => {
+  test('a continued expression after a code line is code', () => {
+    assert.deepEqual(ruleIds('a.go', lines('total := price', '\t* quantity // TODO: implement')), ['placeholder-code']);
+    assert.deepEqual(ruleIds('a.js', lines('const total = price', '  * console.debug(total);')), ['debug-leftover']);
+  });
+
+  test('doc comment lines are still comments', () => {
+    assert.deepEqual(ruleIds('a.js', lines('/**', ' * console.debug(total);', ' */', 'function a() {}')), []);
+    assert.deepEqual(ruleIds('a.c', lines('/*', '*out = console.debug(x);', '*/')), []);
+    // With no line above to read, a * line may sit inside a block the change did not touch.
+    assert.deepEqual(ruleIds('a.js', [[12, ' * console.debug(total);']]), []);
+    assert.deepEqual(ruleIds('a.js', [[3, 'const a = 1; // set'], [12, ' * console.debug(total);']]), []);
+  });
+});
+
 describe('Perl POD and __END__/__DATA__ documentation', () => {
   test('skips code rules inside POD blocks and after __END__ or __DATA__', () => {
     assert.deepEqual(

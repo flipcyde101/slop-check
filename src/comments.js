@@ -3,6 +3,11 @@
 // so "https://x.io" and color: "#fff" are not comments.
 
 const MARKERS = { slash: '//', hash: '#', dash: '--' };
+
+// A line inside a /* ... */ block starts with `*` and then a space, another `*`, the `/`
+// that closes it, or nothing. A `*` glued to a name or a paren is code: a pointer write
+// such as `*out = 0` (#34).
+export const BLOCK_LINE_STAR = /^\*(?:[\s*/]|$)/;
 const QUOTES = ['"', "'", '`'];
 const REGEX_PREFIX_KEYWORDS = new Set([
   'return',
@@ -135,7 +140,7 @@ export function getComment(text, style) {
     if (endTrimmed.startsWith('{/*') && endTrimmed.endsWith('*/}')) {
       return cleanBlockComment(endTrimmed.slice(1, -1).trim());
     }
-    if (trimmed.startsWith('/*') || trimmed.startsWith('*')) {
+    if (trimmed.startsWith('/*') || BLOCK_LINE_STAR.test(trimmed)) {
       return cleanBlockComment(trimmed);
     }
   }

@@ -27,6 +27,9 @@ describe('placeholder-code', () => {
     assertFlags('placeholder-code', 'a.ts', '// TODO: implement');
     assertFlags('placeholder-code', 'a.js', '// your code here');
     assertFlags('placeholder-code', 'a.py', '# implementation goes here');
+    // A pointer write starts with *, but it is code, not a block comment line (#34).
+    assertFlags('placeholder-code', 'a.go', '*out = 0 // TODO: implement');
+    assertFlags('placeholder-code', 'a.c', '\t*out = 0; // TODO: implement');
   });
   test('flags other wordings of the same leftover (#36)', () => {
     assertFlags('placeholder-code', 'a.js', '// ... (rest of the code remains the same)');
