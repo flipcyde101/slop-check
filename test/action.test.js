@@ -553,6 +553,28 @@ test('working-directory checks a repo checked out into a subfolder', async (t) =
   assert.ok(calls[1].body.body.startsWith('<!-- slop-check: app -->'));
 });
 
+test('working-directory spellings of one folder share one PR comment (#162)', async (t) => {
+  const markers = [];
+  for (const dir of ['app', './app', 'app/', 'app/../app', '.']) {
+    const { repo, env } = setup(t, { inputs: { 'INPUT_WORKING-DIRECTORY': dir } });
+    const workspace = makeTempDir(t, 'slop-check-workspace-');
+    mkdirSync(join(workspace, 'app'));
+    cpSync(repo, join(workspace, 'app'), { recursive: true });
+    // `.` points at the workspace itself, which holds the repo for that case.
+    const cwd = dir === '.' ? join(workspace, 'app') : workspace;
+    const { calls, fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+    await quietly(() => runAction({ env, fetchFn, cwd }));
+    markers.push(calls[1].body.body.split('\n')[0]);
+  }
+  assert.deepEqual(markers, [
+    '<!-- slop-check: app -->',
+    '<!-- slop-check: app -->',
+    '<!-- slop-check: app -->',
+    '<!-- slop-check: app -->',
+    '<!-- slop-check -->',
+  ]);
+});
+
 test('working-directory outside the workspace or missing fails', async (t) => {
   for (const dir of ['../outside', 'missing']) {
     const { repo, env } = setup(t, { inputs: { 'INPUT_WORKING-DIRECTORY': dir } });
