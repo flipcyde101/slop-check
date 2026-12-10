@@ -394,6 +394,11 @@ function isRestatingComment(ctx) {
   if (!ctx.isCommentLine || ctx.previousIsComment || ctx.next === null || ctx.next.isCommentLine) {
     return false;
   }
+  // A Python docstring documents the function's API, so a short one such as
+  // """Set spans.""" above `self._spans = spans` is expected, not a restatement.
+  if (ctx.isDocstring) {
+    return false;
+  }
   if (CODE_IN_COMMENT.test(ctx.comment) || BANNER.test(ctx.comment) || isGoDocComment(ctx)) {
     return false;
   }
