@@ -28,10 +28,25 @@ describe('placeholder-code', () => {
     assertFlags('placeholder-code', 'a.js', '// your code here');
     assertFlags('placeholder-code', 'a.py', '# implementation goes here');
   });
+  test('flags other wordings of the same leftover (#36)', () => {
+    assertFlags('placeholder-code', 'a.js', '// ... (rest of the code remains the same)');
+    assertFlags('placeholder-code', 'a.js', '// Rest of the code remains unchanged');
+    assertFlags('placeholder-code', 'a.js', '// [existing code]');
+    assertFlags('placeholder-code', 'a.js', '// ... keep the rest as is');
+    assertFlags('placeholder-code', 'a.py', '# rest of the file stays the same');
+    assertFlags('placeholder-code', 'a.ts', '// The rest of the component is unchanged.');
+    assertFlags('placeholder-code', 'a.js', '// [... existing code ...]');
+    assertFlags('placeholder-code', 'a.js', '// (previous code)');
+  });
   test('leaves normal comments alone', () => {
     assertClean('placeholder-code', 'a.js', '// TODO: cache this');
     assertClean('placeholder-code', 'a.js', '// TODO: implement pagination');
     assertClean('placeholder-code', 'a.js', 'const rest = code.slice(1)');
+    assertClean('placeholder-code', 'a.js', '// rest of the list is sorted below');
+    assertClean('placeholder-code', 'a.js', '// The rest of the code runs after login.');
+    assertClean('placeholder-code', 'a.js', '// keep the rest of the queue as is for retries');
+    assertClean('placeholder-code', 'a.js', '// [existing users] are migrated in step 2');
+    assertClean('placeholder-code', 'a.js', '// Rest of the request stays the same size, see #12');
   });
 });
 

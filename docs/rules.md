@@ -76,7 +76,9 @@ explaining why the error is ignored. These are usually deliberate choices.
 High. On by default.
 
 Catches comments such as `// ... existing code ...`, `// ... rest of the code`,
-`// TODO: implement`, `// your code here` and `# implementation goes here`.
+`// ... (rest of the code remains the same)`, `// Rest of the code remains unchanged`,
+`// [existing code]`, `// ... keep the rest as is`, `// TODO: implement`,
+`// your code here` and `# implementation goes here`.
 
 Why: these come from pasting a chat answer that only showed part of the file. The
 real code is missing.
