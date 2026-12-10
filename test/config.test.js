@@ -119,7 +119,12 @@ test('generated files are ignored by default', (t) => {
   assert.equal(isIgnored('src/client.gen.ts', config), true);
   assert.equal(isIgnored('src/api.generated.ts', config), true);
   // Toolchains commit these beside the code, so their lines are not a change anyone wrote (#40).
-  for (const path of ['api/user.pb.go', 'api/user_pb2.py', 'lib/model.g.dart', 'lib/model.freezed.dart']) {
+  const generated = [
+    'api/user.pb.go', 'api/user_pb2.py', 'api/user_pb2_grpc.py', 'lib/model.g.dart',
+    'lib/model.freezed.dart', 'lib/user.pb.dart', 'lib/user.pbenum.dart', 'lib/user.pbgrpc.dart',
+    'lib/user.pbjson.dart',
+  ];
+  for (const path of generated) {
     assert.equal(isIgnored(path, config), true, path);
   }
   assert.equal(isIgnored('api/user.go', config), false);

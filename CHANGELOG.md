@@ -5,6 +5,14 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- More generated files are skipped by name: `*_pb2_grpc.py` and the Dart files `*.pb.dart`, `*.pbenum.dart`,
+  `*.pbgrpc.dart` and `*.pbjson.dart`. A Go file whose header holds the generated-code marker
+  (`// Code generated ... DO NOT EDIT.`) is skipped too, whatever its name, so `stringer`, `mockgen`,
+  `sqlc` and `protoc-gen-go` output no longer pulls the score down
+  ([#152](https://github.com/tisankanj/slop-check/issues/152)).
+
 ## [1.4.0] - 2026-12-09
 
 ### Added
