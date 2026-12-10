@@ -64,7 +64,10 @@ rescue => e
 end
 ```
 
-Not flagged: `catch {}` without a name, `except ImportError: pass`, and a Ruby
+Not flagged: `catch {}` without a name, a catch whose name says the error is
+dropped on purpose (`_`, `_error`, `ignored`, as in `catch (ignored) {}`,
+`catch (IOException ignored) {}` or `catch (_: IOException) {}`),
+`except ImportError: pass`, and a Ruby
 `rescue` with a specific error class (such as `rescue LoadError`) or a comment
 explaining why the error is ignored. These are usually deliberate choices.
 
@@ -109,10 +112,17 @@ except ValueError as e:
     raise
 ```
 
+In C#, a bare `throw;` counts as throwing the same error again.
+
+Not flagged: a catch that only rethrows when another catch of the same `try`
+follows it, such as Python `except PermissionError: raise` before
+`except OSError:`, or Java `catch (FileNotFoundException e) { throw e; }` before
+`catch (IOException e)`. It lets that error skip the broader handler.
+
 ## debug-leftover
 
-Medium. On by default. Skips test files and files in `scripts/`, `script/`,
-`bin/`, `tools/` and `cli/`.
+Medium. On by default. Skips test files, example files and files in `scripts/`,
+`script/`, `bin/`, `tools/` and `cli/`.
 
 Catches `debugger`, `breakpoint()`, `pdb.set_trace()`, `console.debug(...)`,
 `console.log('label:', value)` and `console.log` calls whose text says `debug`,
@@ -189,8 +199,8 @@ const user = cache.get(id);
 Medium. On by default.
 
 Catches comments where the assistant talks to the person who prompted it:
-`// Let me ...`, `// I've added ...`, `// I'll ...`, `// As requested, ...`,
-`// Now let's ...`, `// Step 1: ...`.
+`// Let me ...`, `// I've added ...`, `// I'll add ...`, `// As requested, ...`,
+`// Now let's ...`, `// Here's the updated ...`, `// Hope this helps`.
 
 Why: the comment was written for the chat, not for the next reader.
 
@@ -201,6 +211,9 @@ if (!user) return null;
 ```
 
 "Let's" and "here we" alone are not flagged. Human code uses them all the time.
+`I've`, `I have` and `I'll` count only when an edit verb follows, as in
+`I've added` or `I'll update`. So `I have to ...`, `I have no idea ...` and
+`I'll keep ...` are not flagged.
 
 ## disclaimer-comment
 
@@ -220,8 +233,11 @@ user.password = input.password;
 
 ## placeholder-value
 
-Medium. On by default. Skips markdown, test files and files such as
-`.env.example` or `config.sample.json`.
+Medium. On by default. Skips markdown, test files, example files and files such
+as `.env.example` or `config.sample.json`. An example file is one named
+`*.example.*` or `*.sample.*`, or any file inside an `example`, `examples`,
+`sample`, `samples`, `demo`, `demos` or `fixtures` folder. Folders under `java/`,
+`kotlin/`, `scala/` or `groovy/` are a package name, so `com/example/demo` is not one.
 
 Catches values like `your-api-key-here`, `YOUR_API_KEY`, `"<your-server-url>"`,
 `REPLACE_ME` and `"changeme"` in code.

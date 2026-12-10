@@ -36,6 +36,24 @@ describe('placeholder-code', () => {
 });
 
 describe('debug-leftover', () => {
+  test('recognizes Ruby debug calls in task, dependency and Rack files', () => {
+    for (const path of ['tasks/build.rake', 'pkg/Rakefile', 'Gemfile', 'pkg.gemspec', 'config.ru']) {
+      assertFlags('debug-leftover', path, 'binding.pry # inspect');
+      assertClean('debug-leftover', path, 'work # binding.pry');
+      assertClean('debug-leftover', path, 'puts "binding.pry"');
+    }
+  });
+  test('recognizes PHP debug calls in phtml templates', () => {
+    assertFlags('debug-leftover', 'views/item.phtml', '<?php var_dump($item); ?>');
+    assertClean('debug-leftover', 'views/item.phtml', '<?php $name = "var_dump($item)"; ?>');
+  });
+  test('leaves example files alone, because an example prints to show its output', () => {
+    for (const path of ['examples/basic/index.js', 'demo/app.js', 'fixtures/config.js', 'samples/a.js']) {
+      assertClean('debug-leftover', path, "console.log('here');");
+    }
+    assertFlags('debug-leftover', 'src/app.js', "console.log('here');");
+    assertFlags('debug-leftover', 'src/examples-list.js', "console.log('here');");
+  });
   test('flags debug output', () => {
     assertFlags('debug-leftover', 'a.js', '  debugger;');
     assertFlags('debug-leftover', 'a.py', 'breakpoint()');
@@ -128,10 +146,27 @@ describe('narration-comment', () => {
   test('flags the AI talking', () => {
     assertFlags('narration-comment', 'a.js', '// Let me check');
     assertFlags('narration-comment', 'a.js', '// As requested, retry twice');
-    assertFlags('narration-comment', 'a.js', "// I've added a guard");
+    assertFlags('narration-comment', 'a.js', "// I've added a guard so this does not crash");
+    assertFlags('narration-comment', 'a.js', '// I have updated the cache key');
+    assertFlags('narration-comment', 'a.js', "// I'll update the timeout handler next");
+    assertFlags('narration-comment', 'a.js', "// I've also added a null check");
+    assertFlags('narration-comment', 'a.js', '// I have now renamed the handler');
+    assertFlags('narration-comment', 'a.js', "// Here's the updated function");
+    assertFlags('narration-comment', 'a.js', '// Sure! Here is the fixed version');
+    assertFlags('narration-comment', 'a.js', '// Certainly, this handles the edge case');
+    assertFlags('narration-comment', 'a.js', '// Hope this helps');
+    assertFlags('narration-comment', 'a.py', '# Here is the corrected code');
+    assertFlags('narration-comment', 'a.js', '// Feel free to modify this as needed');
+    assertFlags('narration-comment', 'a.js', "// I'll now add the retry");
   });
   test('leaves normal comments alone', () => {
     assertClean('narration-comment', 'a.js', '// lets the caller retry');
+    assertClean('narration-comment', 'a.js', '// I have to parse this by hand because the library drops the sign');
+    assertClean('narration-comment', 'a.js', "// I'll keep the old route until v3 ships");
+    assertClean('narration-comment', 'a.js', '// I have no idea why this offset is needed, but the tests need it');
+    assertClean('narration-comment', 'a.js', "// I've also seen this fail on Windows");
+    assertClean('narration-comment', 'Overloads.java', '// Let method M be the most specific overload');
+    assertClean('narration-comment', 'Overloads.java', '// Let metadata stay empty until the header is read.');
   });
   test('leaves common human phrasing alone (calibration)', () => {
     assertClean('narration-comment', 'a.go', "// Let's add the --help and --version flag ourselves");
@@ -140,6 +175,7 @@ describe('narration-comment', () => {
     assertClean('narration-comment', 'a.js', '// Now we save');
     assertClean('narration-comment', 'build.sh', '# Step 1: build');
     assertClean('narration-comment', 'a.js', '// Step 1: parse');
+    assertClean('narration-comment', 'a.js', "// Here's the thing about timezones");
   });
 });
 
@@ -161,14 +197,47 @@ describe('placeholder-value', () => {
   test('flags placeholder values in code', () => {
     assertFlags('placeholder-value', 'a.js', 'const key = "your-api-key-here";');
     assertFlags('placeholder-value', 'a.js', "token: 'YOUR_API_KEY',");
+
+    assertFlags('placeholder-value', 'a.js', 'const key = YOUR_API_KEY;');
+    assertFlags('placeholder-value', 'a.js', 'const token = PUT_YOUR_TOKEN_HERE;');
+
+    assertFlags('placeholder-value', 'a.js', "const a = 'YOUR-API-KEY';");
+    assertFlags('placeholder-value', 'a.js', "const b = 'ENTER_YOUR_API_KEY';");
+    assertFlags('placeholder-value', 'a.js', "const c = 'YOUR_KEY_HERE';");
+    assertFlags('placeholder-value', 'a.js', "const d = 'INSERT_API_KEY_HERE';");
+
     assertFlags('placeholder-value', 'a.js', 'const url = "<your-server-url>";');
     assertFlags('placeholder-value', 'a.py', 'password = "changeme"');
     assertFlags('placeholder-value', 'a.js', 'const secret = REPLACE_ME;');
+
+    // A placeholder after a word is still a value, not a sentence.
+    assertFlags('placeholder-value', 'a.js', "const headers = { Authorization: 'Bearer YOUR_API_KEY' };");
+    assertFlags('placeholder-value', 'a.sh', 'curl -H "Authorization: Bearer YOUR_API_TOKEN" https://api.example.com');
+    assertFlags('placeholder-value', 'a.js', "  return 'changeme';");
+    assertFlags('placeholder-value', 'a.py', 'PASSWORD = os.environ.get("DB_PASSWORD") or "changeme"');
   });
   test('leaves docs, examples and tests alone', () => {
     assertClean('placeholder-value', 'README.md', 'export TOKEN=YOUR_API_KEY');
     assertClean('placeholder-value', '.env.example', 'TOKEN=YOUR_API_KEY');
     assertClean('placeholder-value', 'test/a.js', "token: 'YOUR_API_KEY',");
+    // A file inside an examples, demo or fixtures folder is example code too (#73).
+    for (const path of ['examples/basic/index.js', 'demo/app.js', 'fixtures/config.js']) {
+      assertClean('placeholder-value', path, "const apiKey = 'YOUR_API_KEY';");
+    }
+    assertFlags('placeholder-value', 'src/examples-list.js', "const apiKey = 'YOUR_API_KEY';");
+    assertFlags('placeholder-value', 'src/main/java/com/example/demo/DemoApplication.java', 'String apiKey = "YOUR_API_KEY";');
+
+    assertClean('placeholder-value', 'a.js', 'const API_KEY_HERE_ENV = process.env.API_KEY;');
+    assertClean('placeholder-value', 'a.js', "const hint = 'Add your key in settings';");
+
+    assertClean('placeholder-value', 'a.js', 'const ENTER_KEY = 13;');
+    assertClean('placeholder-value', 'a.js', 'const input_key = readKey();');
+    assertClean('placeholder-value', 'a.js', "export const ADD_TOKEN = 'auth/addToken';");
+
+    // The same words inside a sentence are copy the user reads, not a value
+    // left behind (openslop's provider form and its feature mock-ups).
+    assertClean('placeholder-value', 'a.jsx', 'placeholder="Paste in your API key here"');
+    assertClean('placeholder-value', 'a.py', 'c.text(x, y, "Paste in your API key here", 9, t["muted"])');
   });
 });
 
