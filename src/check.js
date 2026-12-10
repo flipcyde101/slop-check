@@ -1,37 +1,72 @@
 // Runs the enabled rules over one file's added lines.
 
 import { getComment } from './comments.js';
-import { getExtension, getLanguage, isExampleFile, isTestFile } from './languages.js';
+import { getLanguage, getRuleExtension, isExampleFile, isTestFile } from './languages.js';
 import { RULES } from './rules.js';
 
 // Very long lines are almost always minified or generated code.
 export const MAX_LINE_LENGTH = 1000;
 const IGNORE_MARKER = 'slop-check-ignore';
 
-function commentOf(text, style) {
-  return style === 'text' ? null : getComment(text, style);
+function commentOf(text, style, extension) {
+  return style === 'text' ? null : getComment(text, style, extension);
 }
 
 function cleanBlockLine(text) {
   return text.trim().replace(/^\/?\*+/, '').replace(/\*\/\s*$/, '').trim();
 }
 
+const PERL_EXTENSIONS = new Set(['pl', 'pm']);
+const POD_START = /^=[A-Za-z]/;
+const POD_END = /^=cut(?:\s|$)/;
+const PERL_END = /^__(?:END|DATA)__[ \t]*$/;
+
 // Works out which lines are comments, following /* ... */ blocks across lines so
-// code examples inside doc comments are not read as code.
-function readComments(lines, style) {
+// code examples inside doc comments are not read as code. For Perl files, also
+// marks POD blocks (=word ... =cut) and lines at/after __END__ or __DATA__ as
+// documentation so code rules skip them.
+function readComments(lines, style, extension = '') {
   const result = [];
+  const isPerl = PERL_EXTENSIONS.has(extension);
   let inBlock = false;
+  let inPod = false;
+  let inEnd = false;
   let previousNumber = null;
 
   for (const line of lines) {
     if (previousNumber !== null && line.number !== previousNumber + 1) {
       inBlock = false;
+      inPod = false;
     }
     previousNumber = line.number;
     const trimmed = line.text.trim();
 
+    if (isPerl) {
+      if (inEnd) {
+        result.push({ comment: null, isCommentLine: false, isDoc: true });
+        continue;
+      }
+      if (inPod) {
+        result.push({ comment: null, isCommentLine: false, isDoc: true });
+        if (POD_END.test(line.text)) {
+          inPod = false;
+        }
+        continue;
+      }
+      if (PERL_END.test(line.text)) {
+        inEnd = true;
+        result.push({ comment: null, isCommentLine: false, isDoc: true });
+        continue;
+      }
+      if (POD_START.test(line.text)) {
+        inPod = !POD_END.test(line.text);
+        result.push({ comment: null, isCommentLine: false, isDoc: true });
+        continue;
+      }
+    }
+
     if (inBlock) {
-      result.push({ comment: cleanBlockLine(line.text), isCommentLine: true });
+      result.push({ comment: cleanBlockLine(line.text), isCommentLine: true, isDoc: false });
       inBlock = !trimmed.includes('*/');
       continue;
     }
@@ -39,10 +74,10 @@ function readComments(lines, style) {
       inBlock = !trimmed.slice(2).includes('*/');
     }
 
-    const comment = commentOf(line.text, style);
+    const comment = commentOf(line.text, style, extension);
     const markers = { slash: ['//', '/*', '*'], hash: ['#'], dash: ['--'], text: [] }[style];
     const startsWithMarker = markers.some((marker) => trimmed.startsWith(marker));
-    result.push({ comment, isCommentLine: comment !== null && startsWithMarker });
+    result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false });
   }
   return result;
 }
@@ -73,12 +108,14 @@ export function checkFile(file, enabled) {
   const info = {
     path: file.path,
     style: language.style,
-    extension: getExtension(file.path),
+    extension: getRuleExtension(file.path),
     isTest: isTestFile(file.path),
     isExample: isExampleFile(file.path),
   };
+  const docInfo = { ...info, style: 'text' };
   const rules = RULES.filter((rule) => rule.scope === 'line' && enabled.has(rule.id) && rule.appliesTo(info));
-  const comments = readComments(file.lines, info.style);
+  const docRules = rules.filter((rule) => rule.appliesTo(docInfo));
+  const comments = readComments(file.lines, info.style, info.extension);
   const findings = [];
 
   for (let i = 0; i < file.lines.length; i += 1) {
@@ -96,8 +133,10 @@ export function checkFile(file, enabled) {
 
     const previous = file.lines[i - 1];
     const previousIsComment = Boolean(previous && previous.number === line.number - 1 && comments[i - 1].isCommentLine);
-    const ctx = { text: line.text, ...comments[i], previousIsComment, next, lookahead: readLookahead(file.lines, comments, i), file: info };
-    for (const rule of rules) {
+    const activeInfo = comments[i].isDoc ? docInfo : info;
+    const activeRules = comments[i].isDoc ? docRules : rules;
+    const ctx = { text: line.text, ...comments[i], previousIsComment, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo };
+    for (const rule of activeRules) {
       if (rule.check(ctx)) {
         findings.push({ rule: rule.id, weight: rule.weight, message: rule.message, file: file.path, line: line.number });
       }
