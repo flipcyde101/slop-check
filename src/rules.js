@@ -10,7 +10,11 @@ const LOW = 1;
 const TYPESCRIPT_EXTENSIONS = ['ts', 'tsx', 'mts', 'cts'];
 
 const PLACEHOLDER_CODE = [
-  /^(?:\.{3}|…)\s*(?:existing|rest of|remaining|other|previous|unchanged)\b/i,
+  /^(?:\.{3}|…)\s*[([]?\s*(?:existing|rest of|remaining|other|previous|unchanged|keep (?:the )?rest)\b/i,
+  // The same leftover worded as a sentence or a bracketed tag (#36). The sentence must end
+  // after "the same" or "unchanged", so "rest of the code runs after login" stays quiet.
+  /^(?:the\s+)?rest of (?:the|this|your)\s+(?:code|file|component|function|implementation|class|module|method|logic|body|script|page|template)\s+(?:remains|stays|is|are)\s+(?:the same|unchanged|as[- ]is|as before)\s*[.)]?$/i,
+  /^[([]\s*(?:(?:\.{3}|…)\s*)?(?:existing|previous|unchanged|other|remaining) code\s*(?:(?:\.{3}|…)\s*)?[)\]]$/i,
   /^todo:?\s*implement(?:\s+(?:this|me|it|here))?\s*\.?$/i,
   /\byour code (?:goes )?here\b/i,
   /\bimplementation goes here\b/i,
