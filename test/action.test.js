@@ -235,6 +235,54 @@ test('a missing base commit fails with a clear error', async (t) => {
   assert.match(lines.join(''), /::error::.*fetch-depth: 0/);
 });
 
+function targetEvent(baseSha, headSha) {
+  return { pull_request: { number: 7, base: { sha: baseSha }, head: { sha: headSha } } };
+}
+
+test('pull_request_target with the base branch checked out fails instead of reporting 0 (#42)', async (t) => {
+  const { repo, env, baseSha } = setup(t, { eventName: 'pull_request_target' });
+  const headSha = git(repo, 'rev-parse', 'feature').trim();
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify(targetEvent(baseSha, headSha)));
+  git(repo, 'checkout', '-q', 'main');
+  const { calls, fetchFn } = fakeFetch([]);
+  const lines = [];
+  const write = process.stdout.write;
+  process.stdout.write = (text) => lines.push(String(text));
+  let result;
+  try {
+    result = await runAction({ env, fetchFn, cwd: repo });
+  } finally {
+    process.stdout.write = write;
+  }
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.match(lines.join(''), /::error::slop-check: .*pull_request_target.*github\.event\.pull_request\.head\.sha/);
+  assert.equal(calls.length, 0);
+  assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), '');
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), '');
+});
+
+test('pull_request_target with the PR head checked out checks the PR (#42)', async (t) => {
+  const { repo, env, baseSha } = setup(t, { eventName: 'pull_request_target' });
+  const headSha = git(repo, 'rev-parse', 'HEAD').trim();
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify(targetEvent(baseSha, headSha)));
+  const { fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 25, failed: false });
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /empty-catch/);
+});
+
+test('pull_request_target with a merge commit that contains the PR head checks the PR (#42)', async (t) => {
+  const { repo, env, baseSha } = setup(t, { eventName: 'pull_request_target', inputs: { INPUT_COMMENT: 'false' } });
+  const headSha = git(repo, 'rev-parse', 'HEAD').trim();
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify(targetEvent(baseSha, headSha)));
+  git(repo, 'checkout', '-q', 'main');
+  commitFile(repo, 'c.js', 'export const c = 1;\n');
+  git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', 'feature');
+  const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.equal(result.failed, false);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /empty-catch/);
+});
+
 test('an invalid max-score fails with a clear error', async (t) => {
   const { repo, env } = setup(t, { inputs: { 'INPUT_MAX-SCORE': 'high', INPUT_COMMENT: 'false' } });
   const lines = [];

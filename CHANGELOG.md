@@ -15,6 +15,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- The Action fails with an error under `pull_request_target` when the checkout is not the pull
+  request's head commit (or a merge containing it), instead of reporting a clean score of 0. The
+  README shows the safe setup ([#42](https://github.com/tisankanj/slop-check/issues/42)).
 - The Action's PR comment marker for `working-directory` is built from the folder's path inside the
   workspace, so `app`, `./app` and `app/` update one comment, and `.` uses the same comment as an
   empty input. The README and `action.yml` now say the input does not narrow the check to part of a
