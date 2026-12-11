@@ -62,7 +62,8 @@ function requirePullRequestHead(eventName, event, root) {
     return;
   }
   throw new SlopCheckError(
-    'under pull_request_target the base branch is checked out, not the pull request, so nothing was checked. '
+    'under pull_request_target, HEAD is not the pull request head commit or a merge that contains it, '
+    + 'so the pull request would not be checked. '
     + 'Give actions/checkout ref: ${{ github.event.pull_request.head.sha }} and fetch-depth: 0. '
     + 'slop-check only reads files and never runs the pull request code.',
   );
@@ -320,11 +321,11 @@ export async function runAction({ env, fetchFn, cwd }) {
     const root = findRepoRoot(workdir);
     config = loadConfig(root);
     for (const warning of config.warnings) {
-      process.stdout.write(`::warning::slop-check: ${warning}\n`);
+      process.stdout.write(`::warning::slop-check: ${escapeMessage(warning)}\n`);
     }
     if (config.errors.length > 0) {
       for (const error of config.errors) {
-        process.stdout.write(`::error::slop-check: ${error}\n`);
+        process.stdout.write(`::error::slop-check: ${escapeMessage(error)}\n`);
       }
       return { score: null, failed: true, exitCode: 2 };
     }
@@ -334,7 +335,7 @@ export async function runAction({ env, fetchFn, cwd }) {
     if (!(error instanceof SlopCheckError)) {
       throw error;
     }
-    process.stdout.write(`::error::slop-check: ${error.message}\n`);
+    process.stdout.write(`::error::slop-check: ${escapeMessage(error.message)}\n`);
     return { score: null, failed: true, exitCode: 2 };
   }
 

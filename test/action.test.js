@@ -340,6 +340,14 @@ test('a broken .slopcheckrc.json fails with exit code 2 and an error annotation'
   assert.match(output, /::error::slop-check: "maxScore" in \.slopcheckrc\.json must be a whole number/);
 });
 
+test('text from .slopcheckrc.json cannot start a workflow command in the log', async (t) => {
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  commitFile(repo, '.slopcheckrc.json', '{ "a\\n::error file=x.js,line=1::forged": 1 }');
+  const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.doesNotMatch(output, /^::error file=x\.js/m);
+  assert.match(output, /::warning::slop-check: unknown key "a%0A::error file=x\.js,line=1::forged"/);
+});
+
 test('the Action distinguishes usage errors from scores above the limit', (t) => {
   const { repo, temp, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
   const main = fileURLToPath(new URL('../src/action-main.js', import.meta.url));

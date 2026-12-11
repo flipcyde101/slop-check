@@ -15,6 +15,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- The Action escapes text from `.slopcheckrc.json` in its warnings and errors, so a config key
+  that holds a newline can no longer print a forged workflow command, such as an `::error`
+  annotation, in the job log ([#169](https://github.com/tisankanj/slop-check/issues/169)).
 - The Action fails with an error under `pull_request_target` when the checkout is not the pull
   request's head commit (or a merge containing it), instead of reporting a clean score of 0. The
   README shows the safe setup ([#42](https://github.com/tisankanj/slop-check/issues/42)).
