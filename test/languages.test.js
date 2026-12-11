@@ -48,10 +48,19 @@ test('isTestFile matches test folders in any case', () => {
 });
 
 test('isTestFile knows the pytest, Cypress and manual-mock layouts', () => {
-  for (const path of ['shop/tests.py', 'shop/conftest.py', 'shop/order_tests.py', 'src/login.cy.ts', 'src/login.cy.jsx', 'src/api/__mocks__/client.ts', 'cypress/e2e/login.ts', 'e2e/app/flow.ts']) {
+  for (const path of ['shop/tests.py', 'shop/conftest.py', 'shop/order_tests.py', 'src/login.cy.ts', 'src/login.cy.jsx', 'src/api/__mocks__/client.ts', 'cypress/e2e/login.ts', 'cypress/support/commands.ts', 'e2e/app/flow.ts']) {
     assert.equal(isTestFile(path), true, path);
   }
-  for (const path of ['src/contest.py', 'src/latest.py', 'src/cycle.ts', 'src/mocks/client.ts', 'Tests.php']) {
+  for (const path of ['src/contest.py', 'src/latest.py', 'src/cycle.ts', 'src/mocks/client.ts', 'src/tests-helper.py', 'werkzeug/test.py', 'Tests.php']) {
+    assert.equal(isTestFile(path), false, path);
+  }
+});
+
+test('isTestFile knows Rust unit test module files (#148)', () => {
+  for (const path of ['src/parser/tests.rs', 'src/test.rs']) {
+    assert.equal(isTestFile(path), true, path);
+  }
+  for (const path of ['src/latest.rs', 'src/contest.rs', 'src/tests_helper.rs', 'src/lib.rs']) {
     assert.equal(isTestFile(path), false, path);
   }
 });
@@ -60,6 +69,16 @@ test('isExampleFile', () => {
   assert.equal(isExampleFile('.env.example'), true);
   assert.equal(isExampleFile('config/app.sample.json'), true);
   assert.equal(isExampleFile('src/examples.js'), false);
+  // A runnable sample lives in a folder as often as in a named file (#73).
+  for (const path of ['examples/basic/index.js', 'demo/app.js', 'fixtures/config.js', 'samples/a.js', 'demos/a.js', 'example/a.js', 'app/Example/Thing.ts']) {
+    assert.equal(isExampleFile(path), true, path);
+  }
+  assert.equal(isExampleFile('src/examples-list.js'), false);
+  assert.equal(isExampleFile('src/exampleThing.js'), false);
+  // Under java/ or kotlin/ the folders are a package name, and com.example is a real app's package.
+  assert.equal(isExampleFile('src/main/java/com/example/demo/DemoApplication.java'), false);
+  assert.equal(isExampleFile('app/src/main/kotlin/com/example/myapp/MainActivity.kt'), false);
+  assert.equal(isExampleFile('examples/java/com/acme/Main.java'), true);
 });
 
 test('isTestFile knows Go, Python and Ruby test layouts', () => {

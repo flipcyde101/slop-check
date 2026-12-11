@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatAnnotations, runAction } from '../src/action.js';
@@ -88,17 +88,25 @@ test('on-findings creates a comment only for findings and refreshes a stale repo
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'on-findings' } });
   const first = fakeFetch([]);
   await quietly(() => runAction({ env, fetchFn: first.fetchFn, cwd: repo }));
-  assert.deepEqual(first.calls.map(call => call.method), ['GET', 'POST']);
+  assert.deepEqual(first.calls.map((call) => call.method), ['GET', 'POST']);
 
   commitFile(repo, 'b.js', 'export const answer = 42;\n');
   const clean = fakeFetch([]);
   await quietly(() => runAction({ env, fetchFn: clean.fetchFn, cwd: repo }));
-  assert.deepEqual(clean.calls.map(call => call.method), ['GET']);
+  assert.deepEqual(clean.calls.map((call) => call.method), ['GET']);
 
   const stale = fakeFetch([{ status: 200, json: [{ id: 42, body: MARKER, user: BOT }] }]);
   await quietly(() => runAction({ env, fetchFn: stale.fetchFn, cwd: repo }));
-  assert.deepEqual(stale.calls.map(call => call.method), ['GET', 'PATCH']);
+  assert.deepEqual(stale.calls.map((call) => call.method), ['GET', 'PATCH']);
   assert.match(stale.calls[1].body.body, /Slop score: 0\/100/);
+});
+
+test('comment true still creates a comment on a clean PR', async (t) => {
+  const { repo, env } = setup(t);
+  commitFile(repo, 'b.js', 'export const answer = 42;\n');
+  const { calls, fetchFn } = fakeFetch([]);
+  await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(calls.map((call) => call.method), ['GET', 'POST']);
 });
 
 test('updates the existing marked comment', async (t) => {
@@ -227,6 +235,54 @@ test('a missing base commit fails with a clear error', async (t) => {
   assert.match(lines.join(''), /::error::.*fetch-depth: 0/);
 });
 
+function targetEvent(baseSha, headSha) {
+  return { pull_request: { number: 7, base: { sha: baseSha }, head: { sha: headSha } } };
+}
+
+test('pull_request_target with the base branch checked out fails instead of reporting 0 (#42)', async (t) => {
+  const { repo, env, baseSha } = setup(t, { eventName: 'pull_request_target' });
+  const headSha = git(repo, 'rev-parse', 'feature').trim();
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify(targetEvent(baseSha, headSha)));
+  git(repo, 'checkout', '-q', 'main');
+  const { calls, fetchFn } = fakeFetch([]);
+  const lines = [];
+  const write = process.stdout.write;
+  process.stdout.write = (text) => lines.push(String(text));
+  let result;
+  try {
+    result = await runAction({ env, fetchFn, cwd: repo });
+  } finally {
+    process.stdout.write = write;
+  }
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.match(lines.join(''), /::error::slop-check: .*pull_request_target.*github\.event\.pull_request\.head\.sha/);
+  assert.equal(calls.length, 0);
+  assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), '');
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), '');
+});
+
+test('pull_request_target with the PR head checked out checks the PR (#42)', async (t) => {
+  const { repo, env, baseSha } = setup(t, { eventName: 'pull_request_target' });
+  const headSha = git(repo, 'rev-parse', 'HEAD').trim();
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify(targetEvent(baseSha, headSha)));
+  const { fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 25, failed: false });
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /empty-catch/);
+});
+
+test('pull_request_target with a merge commit that contains the PR head checks the PR (#42)', async (t) => {
+  const { repo, env, baseSha } = setup(t, { eventName: 'pull_request_target', inputs: { INPUT_COMMENT: 'false' } });
+  const headSha = git(repo, 'rev-parse', 'HEAD').trim();
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify(targetEvent(baseSha, headSha)));
+  git(repo, 'checkout', '-q', 'main');
+  commitFile(repo, 'c.js', 'export const c = 1;\n');
+  git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', 'feature');
+  const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.equal(result.failed, false);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /empty-catch/);
+});
+
 test('an invalid max-score fails with a clear error', async (t) => {
   const { repo, env } = setup(t, { inputs: { 'INPUT_MAX-SCORE': 'high', INPUT_COMMENT: 'false' } });
   const lines = [];
@@ -282,6 +338,14 @@ test('a broken .slopcheckrc.json fails with exit code 2 and an error annotation'
   const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
   assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
   assert.match(output, /::error::slop-check: "maxScore" in \.slopcheckrc\.json must be a whole number/);
+});
+
+test('text from .slopcheckrc.json cannot start a workflow command in the log', async (t) => {
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  commitFile(repo, '.slopcheckrc.json', '{ "a\\n::error file=x.js,line=1::forged": 1 }');
+  const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.doesNotMatch(output, /^::error file=x\.js/m);
+  assert.match(output, /::warning::slop-check: unknown key "a%0A::error file=x\.js,line=1::forged"/);
 });
 
 test('the Action distinguishes usage errors from scores above the limit', (t) => {
@@ -532,4 +596,46 @@ test('accepts trimmed case-insensitive true, false, and empty defaults for comme
   assert.deepEqual(emptyRun.result, { score: 25, failed: false });
   assert.equal(emptyFetch.calls.length, 2);
   assert.match(emptyRun.output, /^::warning file=b\.js,line=3,title=empty-catch::/m);
+});
+
+test('working-directory checks a repo checked out into a subfolder', async (t) => {
+  const { repo, env } = setup(t, { inputs: { 'INPUT_WORKING-DIRECTORY': 'app' } });
+  const workspace = makeTempDir(t, 'slop-check-workspace-');
+  mkdirSync(join(workspace, 'app'));
+  cpSync(repo, join(workspace, 'app'), { recursive: true });
+  const { calls, fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  const result = await quietly(() => runAction({ env, fetchFn, cwd: workspace }));
+  assert.deepEqual(result, { score: 25, failed: false });
+  assert.ok(calls[1].body.body.startsWith('<!-- slop-check: app -->'));
+});
+
+test('working-directory spellings of one folder share one PR comment (#162)', async (t) => {
+  const markers = [];
+  for (const dir of ['app', './app', 'app/', 'app/../app', '.']) {
+    const { repo, env } = setup(t, { inputs: { 'INPUT_WORKING-DIRECTORY': dir } });
+    const workspace = makeTempDir(t, 'slop-check-workspace-');
+    mkdirSync(join(workspace, 'app'));
+    cpSync(repo, join(workspace, 'app'), { recursive: true });
+    // `.` points at the workspace itself, which holds the repo for that case.
+    const cwd = dir === '.' ? join(workspace, 'app') : workspace;
+    const { calls, fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+    await quietly(() => runAction({ env, fetchFn, cwd }));
+    markers.push(calls[1].body.body.split('\n')[0]);
+  }
+  assert.deepEqual(markers, [
+    '<!-- slop-check: app -->',
+    '<!-- slop-check: app -->',
+    '<!-- slop-check: app -->',
+    '<!-- slop-check: app -->',
+    '<!-- slop-check -->',
+  ]);
+});
+
+test('working-directory outside the workspace or missing fails', async (t) => {
+  for (const dir of ['../outside', 'missing']) {
+    const { repo, env } = setup(t, { inputs: { 'INPUT_WORKING-DIRECTORY': dir } });
+    const { fetchFn } = fakeFetch([]);
+    const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+    assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  }
 });

@@ -66,6 +66,8 @@ npx @tisankan/slop-check
 
 It compares your branch with `main` (or `master`, or `origin/HEAD`) and includes
 uncommitted changes to tracked files. New files count once you `git add` them.
+If it finds none of these bases, it says so on stderr and checks only uncommitted
+changes. Pass the base to check the branch: `slop-check trunk`.
 Needs Node.js 20 or newer. To install it once: `npm i -g @tisankan/slop-check`,
 then run `slop-check`.
 
@@ -130,7 +132,8 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | Input | Default | What it does |
 | --- | --- | --- |
 | `max-score` | empty | Fail the job when the score is above this whole number from 0 to 100. An empty input uses `maxScore` from `.slopcheckrc.json` if set. With neither limit set, scores do not fail the job. |
-| `comment` | `true` | Post one PR comment and update it on every push. Use `on-findings` to skip creating a comment on clean PRs while updating earlier reports, or `false` to disable comments. Values are case-insensitive. |
+| `working-directory` | empty | Folder inside the workspace that holds the repository to check, for a repository checked out with `actions/checkout` `path:`. It does not narrow the check to part of a repository: the whole repository that holds the folder is checked. A path outside the workspace fails the job. |
+| `comment` | `true` | Post one PR comment and update it on every push. Use `on-findings` to skip creating a comment on clean PRs while updating earlier reports, or `false` to disable comments. Takes `true`, `false` or `on-findings`, in any case; any other value fails the job. |
 | `annotations` | `true` | Show findings as inline annotations on the diff. Takes `true` or `false`, in any case; any other value fails the job. |
 | `github-token` | `github.token` | Token used for the comment. |
 
@@ -138,6 +141,35 @@ Outputs: `score`, `findings` (the number of findings) and `label` (for example
 `Mostly human`). Give the step an `id`, such as `id: slop`, to read them in later
 steps as `${{ steps.slop.outputs.score }}`. Pull requests from forks get a
 read-only token, so they get the job summary but no comment.
+
+### Under `pull_request_target`
+
+Some teams use `pull_request_target` so fork PRs get a token that can comment. That event runs
+from the base branch, and `actions/checkout` checks the base branch out by default, so there would
+be nothing to check. slop-check stops with an error in that case instead of reporting a clean PR.
+Check out the PR head commit:
+
+```yaml
+on: pull_request_target
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  slop-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: tisankanj/slop-check@v1
+```
+
+slop-check only reads files and never runs the PR's code. Do not add steps to this workflow that
+build, test or run anything from the PR, because that code would run with a token that can write.
 
 The Action exits 1 when the score exceeds the configured limit and 2 for
 invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
@@ -174,17 +206,16 @@ slop-check checks these languages and file types:
 | `--` | SQL, Lua, Haskell |
 | Text | Markdown, MDX and plain text, checked for buzzwords only |
 
-Ruby checks also cover `Rakefile`, `Gemfile`, `.rake`, `.gemspec` and `.ru` files. PHP checks also cover `.phtml` templates.
-
 A few rules need to understand the code itself. `empty-catch` knows
-`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C# and PHP, plus Python
-`except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape` covers
-TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby `binding.pry`,
-`binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and Python
-`print(f"{x=}")` and `print("here")`, each only in its own language. It also flags
-print calls such as `System.out.println("here")`, `fmt.Println("debug:", x)`,
-`Console.WriteLine("here")`, `println("here")`, `puts "here"`, `println!("here")`
-and `error_log("debug")` in Java, Go, C#, Kotlin, Ruby, Rust and PHP. Files in other languages are skipped.
+`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C#, C++, Dart and PHP,
+plus Python `except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape`
+covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
+`binding.pry`, `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
+Python `print(f"{x=}")` and `print("here")`. It also flags plain print calls
+with debug-only messages in Java, Go, C#, Kotlin, Ruby, Rust and PHP.
+Ruby checks also cover `Rakefile`, `Gemfile`, `.rake`, `.gemspec` and `.ru`
+files, and PHP checks also cover `.phtml` templates. Files in other languages
+are skipped.
 
 ## Quiet on human code
 
@@ -223,7 +254,8 @@ at any depth.
 On the command line, `--ignore <glob>` adds a pattern on top of this list. Repeat
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
 
-Dependencies, build output, lockfiles and minified files are skipped already.
+Dependencies, build output, lockfiles, minified files and generated code (`*.pb.go`, `*_pb2.py`, `*_pb2_grpc.py`, `*.g.dart`, `*.freezed.dart`, `*.pb.dart`, `*.pbenum.dart`, `*.pbgrpc.dart`, `*.pbjson.dart`) are skipped already.
+A Go file whose header holds the [generated-code marker](https://go.dev/s/generatedcode) (`// Code generated ... DO NOT EDIT.`) is skipped too, whatever its name.
 Add `slop-check-ignore` anywhere on a line to skip that line.
 
 ## Git pre-commit hook
@@ -240,7 +272,7 @@ To use slop-check with the [pre-commit](https://pre-commit.com) framework, add t
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.3.0
+    rev: v1.4.0
     hooks:
       - id: slop-check
         args: [--max-score, '30']
@@ -255,7 +287,7 @@ findings without a score limit, set `verbose: true` on the hook:
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.3.0
+    rev: v1.4.0
     hooks:
       - id: slop-check
         verbose: true
@@ -379,8 +411,9 @@ Thank you to everyone who has made slop-check better:
 [Shahid Shamim Shah](https://github.com/imshah-id),
 [KiranSinha](https://github.com/KiranSinha872),
 [Tanveer Singh](https://github.com/tanveerchana),
-[Tira](https://github.com/dongheun89) and
-[LittlePhantom20](https://github.com/Phantom6Paradise7).
+[Tira](https://github.com/dongheun89),
+[LittlePhantom20](https://github.com/Phantom6Paradise7) and
+[Hemino](https://github.com/miscos330).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.

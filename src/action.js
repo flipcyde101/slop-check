@@ -2,9 +2,10 @@
 // and keeps one PR comment up to date with the score.
 
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { loadConfig } from './config.js';
-import { commitExists, findRepoRoot, isShallowRepository, SlopCheckError } from './git.js';
+import { commitExists, findRepoRoot, headContains, isShallowRepository, SlopCheckError } from './git.js';
 import { countBySeverity, formatText } from './report.js';
 import { runCheck } from './run.js';
 import { badgeMarkdown } from './score.js';
@@ -37,6 +38,7 @@ function readInputs(env) {
     maxScore: maxScoreText === '' ? null : (/^\d+$/.test(maxScoreText) ? Number(maxScoreText) : NaN),
     comment: comment === 'on-findings' ? comment : parseBooleanInput(comment),
     annotations: parseBooleanInput(env.INPUT_ANNOTATIONS),
+    workingDirectory: (env['INPUT_WORKING-DIRECTORY'] || '').trim(),
     token: env['INPUT_GITHUB-TOKEN'] || '',
   };
 }
@@ -46,6 +48,25 @@ function readEvent(env) {
     return {};
   }
   return JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+}
+
+// pull_request_target runs from the base branch, and actions/checkout checks that branch out
+// by default. Checking it would find no changes and report a clean PR, so the job stops unless
+// HEAD is the PR head or a merge commit that contains it.
+function requirePullRequestHead(eventName, event, root) {
+  if (eventName !== 'pull_request_target' || !event.pull_request) {
+    return;
+  }
+  const headSha = event.pull_request.head?.sha;
+  if (typeof headSha === 'string' && /^[0-9a-f]{40,64}$/i.test(headSha) && headContains(root, headSha)) {
+    return;
+  }
+  throw new SlopCheckError(
+    'under pull_request_target, HEAD is not the pull request head commit or a merge that contains it, '
+    + 'so the pull request would not be checked. '
+    + 'Give actions/checkout ref: ${{ github.event.pull_request.head.sha }} and fetch-depth: 0. '
+    + 'slop-check only reads files and never runs the pull request code.',
+  );
 }
 
 function pickBaseSha(eventName, event, root) {
@@ -142,12 +163,20 @@ function shortenReport(findings) {
   return lines.join('\n');
 }
 
-function buildReport(result) {
+// A second step checking another folder keeps its own PR comment, so the
+// marker names the folder. It is the resolved path inside the workspace, so
+// `app`, `./app` and `app/` share one comment, and `.` shares the plain one.
+// The path is encoded so it cannot close the comment.
+function commentMarker(folder) {
+  return folder ? `<!-- slop-check: ${encodeURIComponent(folder)} -->` : MARKER;
+}
+
+function buildReport(result, marker = MARKER) {
   const fullText = formatText(result, { color: false });
   const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result.findings) : fullText;
   const fence = codeFence(text);
   return [
-    MARKER,
+    marker,
     `### Slop score: ${result.score}/100 (${result.label})`,
     '',
     `${fence}text`,
@@ -171,9 +200,9 @@ async function fetchTokenLogin(apiRoot, headers, fetchFn) {
 
 // Anyone can start a comment with the marker, for example by quoting the report,
 // so the author decides whether it is safe to overwrite.
-async function findOwnComment(comments, getTokenLogin) {
+async function findOwnComment(comments, getTokenLogin, marker = MARKER) {
   for (const comment of comments) {
-    if (typeof comment.body !== 'string' || !comment.body.startsWith(MARKER)) {
+    if (typeof comment.body !== 'string' || !comment.body.startsWith(marker)) {
       continue;
     }
     if (comment.user?.type === 'Bot') {
@@ -187,7 +216,7 @@ async function findOwnComment(comments, getTokenLogin) {
   return undefined;
 }
 
-async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissing) {
+async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissing, marker = MARKER) {
   const apiRoot = env.GITHUB_API_URL || 'https://api.github.com';
   const api = `${apiRoot}/repos/${env.GITHUB_REPOSITORY}`;
   const headers = {
@@ -223,7 +252,7 @@ async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissi
       return list.status;
     }
     const comments = await list.json();
-    existing = await findOwnComment(comments, getTokenLogin);
+    existing = await findOwnComment(comments, getTokenLogin, marker);
     if (existing) {
       break;
     }
@@ -244,12 +273,37 @@ async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissi
   return response.ok ? null : response.status;
 }
 
+// Returns the folder to check and its path inside the workspace, with `/`
+// separators ('' for the workspace itself).
+function resolveWorkingDirectory(cwd, workingDirectory) {
+  if (!workingDirectory) {
+    return { dir: cwd, folder: '' };
+  }
+  const workspace = realpathSync(cwd);
+  const resolved = resolve(workspace, workingDirectory);
+  let real;
+  try {
+    real = realpathSync(resolved);
+    if (!statSync(real).isDirectory()) {
+      throw new Error('not a directory');
+    }
+  } catch {
+    throw new SlopCheckError(`working-directory "${workingDirectory}" does not exist in the workspace`);
+  }
+  const inside = relative(workspace, real);
+  if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    throw new SlopCheckError(`working-directory "${workingDirectory}" is outside the workspace`);
+  }
+  return { dir: real, folder: inside.split(sep).join('/') };
+}
+
 export async function runAction({ env, fetchFn, cwd }) {
   const inputs = readInputs(env);
   const event = readEvent(env);
 
   let result;
   let config;
+  let folder;
   try {
     const validMaxScore = Number.isInteger(inputs.maxScore) && inputs.maxScore >= 0 && inputs.maxScore <= 100;
     if (inputs.maxScore !== null && !validMaxScore) {
@@ -261,23 +315,27 @@ export async function runAction({ env, fetchFn, cwd }) {
     if (inputs.annotations === null) {
       throw new SlopCheckError('annotations must be true or false');
     }
-    const root = findRepoRoot(cwd);
+    const workingDirectory = resolveWorkingDirectory(cwd, inputs.workingDirectory);
+    const workdir = workingDirectory.dir;
+    folder = workingDirectory.folder;
+    const root = findRepoRoot(workdir);
     config = loadConfig(root);
     for (const warning of config.warnings) {
-      process.stdout.write(`::warning::slop-check: ${warning}\n`);
+      process.stdout.write(`::warning::slop-check: ${escapeMessage(warning)}\n`);
     }
     if (config.errors.length > 0) {
       for (const error of config.errors) {
-        process.stdout.write(`::error::slop-check: ${error}\n`);
+        process.stdout.write(`::error::slop-check: ${escapeMessage(error)}\n`);
       }
       return { score: null, failed: true, exitCode: 2 };
     }
-    result = runCheck({ cwd, mode: 'branch', baseSha: pickBaseSha(env.GITHUB_EVENT_NAME, event, root), config });
+    requirePullRequestHead(env.GITHUB_EVENT_NAME, event, root);
+    result = runCheck({ cwd: workdir, mode: 'branch', baseSha: pickBaseSha(env.GITHUB_EVENT_NAME, event, root), config });
   } catch (error) {
     if (!(error instanceof SlopCheckError)) {
       throw error;
     }
-    process.stdout.write(`::error::slop-check: ${error.message}\n`);
+    process.stdout.write(`::error::slop-check: ${escapeMessage(error.message)}\n`);
     return { score: null, failed: true, exitCode: 2 };
   }
 
@@ -285,7 +343,8 @@ export async function runAction({ env, fetchFn, cwd }) {
   if (inputs.annotations) {
     writeAnnotations(result.findings);
   }
-  const report = buildReport(result);
+  const marker = commentMarker(folder);
+  const report = buildReport(result, marker);
   if (env.GITHUB_STEP_SUMMARY) {
     appendFileSync(env.GITHUB_STEP_SUMMARY, report);
   }
@@ -299,7 +358,7 @@ export async function runAction({ env, fetchFn, cwd }) {
     let failedStatus;
     try {
       const createIfMissing = inputs.comment === true || result.findings.length > 0;
-      failedStatus = await upsertComment(env, inputs, prNumber, report, fetchFn, createIfMissing);
+      failedStatus = await upsertComment(env, inputs, prNumber, report, fetchFn, createIfMissing, marker);
     } catch (error) {
       failedStatus = error.message;
     }

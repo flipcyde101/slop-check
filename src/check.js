@@ -1,6 +1,6 @@
 // Runs the enabled rules over one file's added lines.
 
-import { getComment } from './comments.js';
+import { BLOCK_LINE_STAR, getComment } from './comments.js';
 import { getLanguage, getRuleExtension, isExampleFile, isTestFile } from './languages.js';
 import { RULES } from './rules.js';
 
@@ -8,38 +8,154 @@ import { RULES } from './rules.js';
 export const MAX_LINE_LENGTH = 1000;
 const IGNORE_MARKER = 'slop-check-ignore';
 
-function commentOf(text, style) {
-  return style === 'text' ? null : getComment(text, style);
+function commentOf(text, style, extension) {
+  return style === 'text' ? null : getComment(text, style, extension);
 }
 
 function cleanBlockLine(text) {
   return text.trim().replace(/^\/?\*+/, '').replace(/\*\/\s*$/, '').trim();
 }
 
+// The `*` that starts a line, after its indent. Only this one is blanked: a later `*`
+// on the line (`* quantity * 2`) is part of the code. A space keeps the columns.
+const LEADING_STAR = /^(\s*)\*/;
+
 const PERL_EXTENSIONS = new Set(['pl', 'pm']);
 const POD_START = /^=[A-Za-z]/;
 const POD_END = /^=cut(?:\s|$)/;
 const PERL_END = /^__(?:END|DATA)__[ \t]*$/;
 
+const PYTHON_HEADER = /^(?:async\s+def|def|class)\b/;
+const DOCSTRING_OPEN = /^[rRuU]?("""|''')/;
+const DOCTEST_PROMPT = /^>>>(?:\s|$)/;
+const DOCTEST_CONTINUATION = /^\.\.\.(?:\s|$)/;
+
+function bracketDepth(code) {
+  const bare = code.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '');
+  return (bare.match(/[([{]/g) || []).length - (bare.match(/[)\]}]/g) || []).length;
+}
+
+// Returns the triple quote a line leaves open, or null when every one it opens is closed.
+function openTripleQuote(code) {
+  let open = null;
+  for (const match of code.matchAll(/"""|'''/g)) {
+    if (open === null) {
+      open = match[0];
+    } else if (match[0] === open) {
+      open = null;
+    }
+  }
+  return open;
+}
+
+// Python explains itself in docstrings, not only `#` comments (#38). A triple-quoted
+// string right after a `def` or `class` header, or at the top of a module, is read as
+// a comment, so the comment rules see it. Doctest lines (`>>>`, and `...` right after
+// one) inside it are documentation, so code rules skip them. Any other triple-quoted
+// string stays code.
+// Returns a step function: the entry for a docstring line, or null for any other line.
+function pythonDocstrings() {
+  let quote = null;
+  let allowed = false;
+  let header = false;
+  let depth = 0;
+  let example = false;
+  // The quote of a triple-quoted string that is code, such as `SQL = """`. Its lines
+  // are text, so a `class Foo:` line inside it is not a header.
+  let codeQuote = null;
+
+  // A `...` line continues a doctest only right below a `>>>` line; elsewhere it is
+  // prose, such as "... rest of the class remains the same".
+  function docstringEntry(text) {
+    const trimmed = text.trim();
+    example = DOCTEST_PROMPT.test(trimmed) || (example && DOCTEST_CONTINUATION.test(trimmed));
+    if (trimmed === '' || example) {
+      return { comment: null, isCommentLine: false, isDoc: true };
+    }
+    return { comment: trimmed, isCommentLine: true, isDoc: false, isDocstring: true };
+  }
+
+  return (line, contiguous, trimmed) => {
+    if (!contiguous) {
+      quote = null;
+      codeQuote = null;
+      header = false;
+      example = false;
+      allowed = line.number === 1;
+    }
+    if (quote) {
+      const end = line.text.indexOf(quote);
+      if (end !== -1) {
+        quote = null;
+      }
+      return docstringEntry(end === -1 ? line.text : line.text.slice(0, end));
+    }
+    if (codeQuote) {
+      if (line.text.includes(codeQuote)) {
+        codeQuote = null;
+      }
+      allowed = false;
+      return null;
+    }
+    const open = allowed ? DOCSTRING_OPEN.exec(trimmed) : null;
+    if (open) {
+      const rest = trimmed.slice(open[0].length);
+      const end = rest.indexOf(open[1]);
+      quote = end === -1 ? open[1] : null;
+      allowed = false;
+      return docstringEntry(end === -1 ? rest : rest.slice(0, end));
+    }
+    // Blank and `#` lines keep a docstring allowed below them. A header ends where its
+    // brackets close; it may span lines, and `class A: pass` holds its body on one line.
+    if (trimmed !== '' && !trimmed.startsWith('#')) {
+      const code = trimmed.replace(/\s+#.*$/, '');
+      codeQuote = openTripleQuote(code);
+      if (PYTHON_HEADER.test(trimmed)) {
+        header = true;
+        depth = 0;
+      }
+      allowed = false;
+      if (header) {
+        depth += bracketDepth(code);
+        if (depth <= 0) {
+          header = false;
+          allowed = code.endsWith(':');
+        }
+      }
+    }
+    return null;
+  };
+}
+
 // Works out which lines are comments, following /* ... */ blocks across lines so
 // code examples inside doc comments are not read as code. For Perl files, also
 // marks POD blocks (=word ... =cut) and lines at/after __END__ or __DATA__ as
-// documentation so code rules skip them.
+// documentation so code rules skip them. For Python, reads docstrings as comments.
 function readComments(lines, style, extension = '') {
   const result = [];
   const isPerl = PERL_EXTENSIONS.has(extension);
+  const docstring = extension === 'py' ? pythonDocstrings() : null;
   let inBlock = false;
   let inPod = false;
   let inEnd = false;
   let previousNumber = null;
 
   for (const line of lines) {
-    if (previousNumber !== null && line.number !== previousNumber + 1) {
+    const contiguous = previousNumber !== null && line.number === previousNumber + 1;
+    if (previousNumber !== null && !contiguous) {
       inBlock = false;
       inPod = false;
     }
+    const above = result[result.length - 1];
+    const afterCode = contiguous && above.comment === null && !above.isDoc;
     previousNumber = line.number;
     const trimmed = line.text.trim();
+
+    const docstringLine = docstring && docstring(line, contiguous, trimmed);
+    if (docstringLine) {
+      result.push(docstringLine);
+      continue;
+    }
 
     if (isPerl) {
       if (inEnd) {
@@ -74,9 +190,14 @@ function readComments(lines, style, extension = '') {
       inBlock = !trimmed.slice(2).includes('*/');
     }
 
-    const comment = commentOf(line.text, style);
-    const markers = { slash: ['//', '/*', '*'], hash: ['#'], dash: ['--'], text: [] }[style];
-    const startsWithMarker = markers.some((marker) => trimmed.startsWith(marker));
+    // Outside a tracked block, a `*` line right below plain code continues that code
+    // (`price` then `* quantity`), since a comment block would have opened above it (#34).
+    // With no code line above, it may sit inside a block the change did not touch.
+    const starIsCode = style === 'slash' && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
+    const comment = commentOf(starIsCode ? line.text.replace(LEADING_STAR, '$1 ') : line.text, style, extension);
+    const markers = { slash: ['//', '/*'], hash: ['#'], dash: ['--'], text: [] }[style];
+    const startsWithMarker = markers.some((marker) => trimmed.startsWith(marker))
+      || (style === 'slash' && !starIsCode && BLOCK_LINE_STAR.test(trimmed));
     result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false });
   }
   return result;
@@ -99,6 +220,58 @@ function readLookahead(lines, comments, index) {
   return result;
 }
 
+const RUST_CFG_TEST = /^#\[cfg\(test\)\]/;
+
+// Blanks Rust string and char literals and cuts a line comment, so only real braces are
+// counted. A lifetime such as `'a` has no closing quote and is left alone.
+function rustBraceCode(text) {
+  return text
+    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/'(?:\\(?:u\{[0-9a-fA-F]+\}|.)|[^'\\])'/g, "''")
+    .split('//')[0];
+}
+
+// Rust keeps unit tests next to the code, in an item under `#[cfg(test)]` (#148). Marks
+// the lines from that attribute to the item's closing brace, or to its `;` when it has
+// no body (`mod tests;`). A gap in the line numbers hides the item's end, so it stops there.
+function findRustTestLines(lines, comments) {
+  const marked = new Set();
+  let active = false;
+  let opened = false;
+  let depth = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (active && lines[i].number !== lines[i - 1].number + 1) {
+      active = false;
+    }
+    const code = comments[i].isCommentLine ? '' : rustBraceCode(lines[i].text);
+    if (!active) {
+      if (!RUST_CFG_TEST.test(code.trim())) {
+        continue;
+      }
+      active = true;
+      opened = false;
+      depth = 0;
+    }
+    marked.add(i);
+    for (const char of code) {
+      if (char === '{') {
+        depth += 1;
+        opened = true;
+      } else if (char === '}') {
+        depth -= 1;
+      } else if (char === ';' && !opened) {
+        active = false;
+        break;
+      }
+      if (opened && depth === 0) {
+        active = false;
+        break;
+      }
+    }
+  }
+  return marked;
+}
+
 export function checkFile(file, enabled) {
   const language = getLanguage(file.path);
   if (!language) {
@@ -116,6 +289,9 @@ export function checkFile(file, enabled) {
   const rules = RULES.filter((rule) => rule.scope === 'line' && enabled.has(rule.id) && rule.appliesTo(info));
   const docRules = rules.filter((rule) => rule.appliesTo(docInfo));
   const comments = readComments(file.lines, info.style, info.extension);
+  const testInfo = { ...info, isTest: true };
+  const testRules = rules.filter((rule) => rule.appliesTo(testInfo));
+  const testLines = info.extension === 'rs' && !info.isTest ? findRustTestLines(file.lines, comments) : new Set();
   const findings = [];
 
   for (let i = 0; i < file.lines.length; i += 1) {
@@ -132,9 +308,16 @@ export function checkFile(file, enabled) {
     }
 
     const previous = file.lines[i - 1];
-    const previousIsComment = Boolean(previous && previous.number === line.number - 1 && comments[i - 1].isCommentLine);
-    const activeInfo = comments[i].isDoc ? docInfo : info;
-    const activeRules = comments[i].isDoc ? docRules : rules;
+    // A `#` comment right below a docstring starts its own comment; it does not
+    // continue the docstring.
+    const belowDocstring = i > 0 && comments[i - 1].isDocstring && !comments[i].isDocstring;
+    const previousIsComment = Boolean(previous && previous.number === line.number - 1 && comments[i - 1].isCommentLine && !belowDocstring);
+    let activeInfo = comments[i].isDoc ? docInfo : info;
+    let activeRules = comments[i].isDoc ? docRules : rules;
+    if (testLines.has(i)) {
+      activeInfo = testInfo;
+      activeRules = testRules;
+    }
     const ctx = { text: line.text, ...comments[i], previousIsComment, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo };
     for (const rule of activeRules) {
       if (rule.check(ctx)) {

@@ -76,7 +76,9 @@ explaining why the error is ignored. These are usually deliberate choices.
 High. On by default.
 
 Catches comments such as `// ... existing code ...`, `// ... rest of the code`,
-`// TODO: implement`, `// your code here` and `# implementation goes here`.
+`// ... (rest of the code remains the same)`, `// Rest of the code remains unchanged`,
+`// [existing code]`, `// ... keep the rest as is`, `// TODO: implement`,
+`// your code here` and `# implementation goes here`.
 
 Why: these come from pasting a chat answer that only showed part of the file. The
 real code is missing.
@@ -92,8 +94,7 @@ export function saveUser(user) {
 
 Medium. On by default.
 
-Catches a catch block whose only statement throws the same error again. In Python, a rethrow
-before another handler lets that exception bypass the later handler.
+Catches a catch block whose only statement throws the same error again.
 
 Why: it does nothing except add noise and a stack frame.
 
@@ -113,10 +114,17 @@ except ValueError as e:
     raise
 ```
 
+In C#, a bare `throw;` counts as throwing the same error again.
+
+Not flagged: a catch that only rethrows when another catch of the same `try`
+follows it, such as Python `except PermissionError: raise` before
+`except OSError:`, or Java `catch (FileNotFoundException e) { throw e; }` before
+`catch (IOException e)`. It lets that error skip the broader handler.
+
 ## debug-leftover
 
-Medium. On by default. Skips test files and files in `scripts/`, `script/`,
-`bin/`, `tools/` and `cli/`.
+Medium. On by default. Skips test files, example files and files in `scripts/`,
+`script/`, `bin/`, `tools/` and `cli/`.
 
 Catches `debugger`, `breakpoint()`, `pdb.set_trace()`, `console.debug(...)`,
 `console.log('label:', value)` and `console.log` calls whose text says `debug`,
@@ -129,8 +137,10 @@ In Python it flags `print(f"{x=}")` and `print` calls whose text says `debug`,
 In Java, Go, C#, Kotlin, Ruby, Rust and PHP it flags plain print calls
 (`System.out.println`, `fmt.Println`, `fmt.Printf`, `log.Println`,
 `Console.WriteLine`, `println`, `puts`, `p`, `println!`, `eprintln!`, `echo`,
-`error_log` and similar) whose first string is only `debug`, `here`, `testing`
-or `test`, or starts with that word and a `:` or `=`, or starts with `>>>`.
+`error_log` and similar) whose first string starts with `>>>`, consists of
+`debug` or `here`, or starts with `debug:` or a similar `debug`/`here` label.
+Bare `test` and `testing` messages can include a number or punctuation, such
+as `"test 2"` or `"TEST!"`.
 For example, replace `let size = dbg!(items.len());` with `let size = items.len();`.
 
 Why: debug output in a pull request means the change was not cleaned up.
@@ -186,7 +196,9 @@ Medium. On by default.
 
 Catches comments that start by describing the edit: `// Updated to use ...`,
 `// Changed from ...`, `// Added error handling`, `// Fixed the bug where ...`,
-`// New: ...`.
+`// New: ...`. `// Switched`, `// Moved` and `// Converted` count only together with
+what the edit is for (`// Converted to use ...`), because `// Converted to UTC before
+we compare` describes the value.
 
 Why: the next reader needs to know what the code does, not what it used to do.
 That history belongs in the commit message.
@@ -207,7 +219,7 @@ Medium. On by default.
 
 Catches comments where the assistant talks to the person who prompted it:
 `// Let me ...`, `// I've added ...`, `// I'll add ...`, `// As requested, ...`,
-`// Now let's ...`, `// Step 1: ...`.
+`// Now let's ...`, `// Here's the updated ...`, `// Hope this helps`.
 
 Why: the comment was written for the chat, not for the next reader.
 
@@ -228,7 +240,9 @@ Medium. On by default.
 
 Catches comments such as `// In a real application you would ...`,
 `// For demonstration purposes`, `// This is a simplified version`,
-`// You may want to add ...`, `// In production you would ...`.
+`// You may want to add ...`, `// In production you would ...`. `// You may want to
+call ...` without a word such as `add`, `harden` or `replace` is advice to the caller,
+and `// This is a mock ...` in a test file labels a fake, so neither is flagged.
 
 Why: this is production code. If the thing matters, do it now or open an issue.
 
@@ -240,8 +254,11 @@ user.password = input.password;
 
 ## placeholder-value
 
-Medium. On by default. Skips markdown, test files and files such as
-`.env.example` or `config.sample.json`.
+Medium. On by default. Skips markdown, test files, example files and files such
+as `.env.example` or `config.sample.json`. An example file is one named
+`*.example.*` or `*.sample.*`, or any file inside an `example`, `examples`,
+`sample`, `samples`, `demo`, `demos` or `fixtures` folder. Folders under `java/`,
+`kotlin/`, `scala/` or `groovy/` are a package name, so `com/example/demo` is not one.
 
 Catches values like `your-api-key-here`, `YOUR_API_KEY`, `"<your-server-url>"`,
 `REPLACE_ME` and `"changeme"` in code.
