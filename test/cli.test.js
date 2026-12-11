@@ -147,6 +147,17 @@ test('config warnings go to stderr', (t) => {
   assert.match(stderr, /slop-check: warning: unknown rule "nope"/);
 });
 
+test('a broken config stops the run with exit 2', (t) => {
+  const dir = makeDirtyBranch(t);
+  for (const content of ['{ "maxScore": 0, }', '{ "maxScore": "0" }']) {
+    writeFileSync(join(dir, '.slopcheckrc.json'), content);
+    const { code, stdout, stderr } = run(dir, []);
+    assert.equal(code, 2, content);
+    assert.equal(stdout, '');
+    assert.match(stderr, /slop-check: error: .*\.slopcheckrc\.json/);
+  }
+});
+
 test('--ignore skips matching paths in addition to config ignore', (t) => {
   const dir = makeRepo(t);
   const sloppy = 'try {\n  run();\n} catch (e) {}\n';
@@ -206,4 +217,27 @@ test('a closed stdout pipe keeps exit 1 when the score is above --max-score', as
 
   assert.equal(code, 1);
   assert.equal(stderr, '');
+});
+
+test('warns on stderr and in text scope when no base branch is found', (t) => {
+  const dir = makeTempDir(t, 'slop-check-trunk-');
+  const gitOpts = { cwd: dir, encoding: 'utf8' };
+  spawnSync('git', ['init', '-b', 'trunk'], gitOpts);
+  spawnSync('git', ['config', 'user.email', 'test@example.com'], gitOpts);
+  spawnSync('git', ['config', 'user.name', 'Test'], gitOpts);
+  commitFile(dir, 'base.js', 'export const ok = 1;\n');
+  spawnSync('git', ['checkout', '-b', 'feature'], gitOpts);
+  commitFile(dir, 'a.js', 'const a = 1;\n// ... existing code ...\n');
+
+  const noBase = run(dir, []);
+  assert.equal(noBase.code, 0);
+  assert.match(noBase.stderr, /no base branch found, checking uncommitted changes only/i);
+  assert.match(noBase.stderr, /slop-check trunk/);
+  assert.match(noBase.stdout, /uncommitted changes \(no base branch found\)/);
+
+  const withBase = run(dir, ['trunk']);
+  assert.equal(withBase.code, 0);
+  assert.equal(withBase.stderr, '');
+  assert.match(withBase.stdout, /changes since trunk/);
+  assert.match(withBase.stdout, /placeholder-code/);
 });

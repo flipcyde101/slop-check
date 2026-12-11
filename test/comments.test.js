@@ -97,6 +97,17 @@ test('finds block comment lines', () => {
   assert.equal(getComment('  {/* ... existing code ... */}  ', 'slash'), '... existing code ...');
 });
 
+test('a * glued to a name is code, not a block comment line (#34)', () => {
+  assert.equal(getComment('*out = 0 // TODO: implement', 'slash'), 'TODO: implement');
+  assert.equal(getComment('\t*p++;', 'slash'), null);
+  assert.equal(getComment('*(ptr + 1) = 2;', 'slash'), null);
+  // Doc comment lines still read as comments.
+  assert.equal(getComment(' * hi', 'slash'), 'hi');
+  assert.equal(getComment(' *', 'slash'), '');
+  assert.equal(getComment(' **bold** text', 'slash'), 'bold** text');
+  assert.equal(getComment(' */', 'slash'), '/');
+});
+
 test('finds hash comments and ignores # inside strings', () => {
   assert.equal(getComment('# hi', 'hash'), 'hi');
   assert.equal(getComment('x = 1  # hi', 'hash'), 'hi');
@@ -140,4 +151,21 @@ test('finds comments after regex following expression keywords', () => {
   for (const [code, expected] of cases) {
     assert.equal(getComment(code, 'slash'), expected);
   }
+});
+
+test('finds Rust comments after a lifetime', () => {
+  assert.equal(
+    getComment("fn first<'a>(items: &'a [u8]) -> &'a u8 { // Updated to use slices", 'slash', 'rs'),
+    'Updated to use slices',
+  );
+  assert.equal(
+    getComment("fn get<'static>(key: &'static str) { // load", 'slash', 'rs'),
+    'load',
+  );
+});
+
+test('Rust character literals do not start a comment', () => {
+  assert.equal(getComment("let slash = '/'; // divide", 'slash', 'rs'), 'divide');
+  assert.equal(getComment(String.raw`let quote = '\''; // escaped`, 'slash', 'rs'), 'escaped');
+  assert.equal(getComment("let slash = '/';", 'slash', 'rs'), null);
 });

@@ -66,6 +66,8 @@ npx @tisankan/slop-check
 
 It compares your branch with `main` (or `master`, or `origin/HEAD`) and includes
 uncommitted changes to tracked files. New files count once you `git add` them.
+If it finds none of these bases, it says so on stderr and checks only uncommitted
+changes. Pass the base to check the branch: `slop-check trunk`.
 Needs Node.js 20 or newer. To install it once: `npm i -g @tisankan/slop-check`,
 then run `slop-check`.
 
@@ -130,7 +132,8 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | Input | Default | What it does |
 | --- | --- | --- |
 | `max-score` | empty | Fail the job when the score is above this whole number from 0 to 100. An empty input uses `maxScore` from `.slopcheckrc.json` if set. With neither limit set, scores do not fail the job. |
-| `comment` | `true` | Post one PR comment and update it on every push. Takes `true` or `false`, in any case; any other value fails the job. |
+| `working-directory` | empty | Folder inside the workspace that holds the repository to check, for a repository checked out with `actions/checkout` `path:`. It does not narrow the check to part of a repository: the whole repository that holds the folder is checked. A path outside the workspace fails the job. |
+| `comment` | `true` | Post one PR comment and update it on every push. Use `on-findings` to skip creating a comment on clean PRs while updating earlier reports, or `false` to disable comments. Takes `true`, `false` or `on-findings`, in any case; any other value fails the job. |
 | `annotations` | `true` | Show findings as inline annotations on the diff. Takes `true` or `false`, in any case; any other value fails the job. |
 | `github-token` | `github.token` | Token used for the comment. |
 
@@ -139,11 +142,43 @@ Outputs: `score`, `findings` (the number of findings) and `label` (for example
 steps as `${{ steps.slop.outputs.score }}`. Pull requests from forks get a
 read-only token, so they get the job summary but no comment.
 
+### Under `pull_request_target`
+
+Some teams use `pull_request_target` so fork PRs get a token that can comment. That event runs
+from the base branch, and `actions/checkout` checks the base branch out by default, so there would
+be nothing to check. slop-check stops with an error in that case instead of reporting a clean PR.
+Check out the PR head commit:
+
+```yaml
+on: pull_request_target
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  slop-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: tisankanj/slop-check@v1
+```
+
+slop-check only reads files and never runs the PR's code. Do not add steps to this workflow that
+build, test or run anything from the PR, because that code would run with a token that can write.
+
+The Action exits 1 when the score exceeds the configured limit and 2 for
+invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
+
 ## Rules: what slop-check flags
 
 | Rule | Weight | Catches |
 | --- | --- | --- |
-| `empty-catch` | high | `catch (e) {}`, `.catch(() => {})`, `except: pass`, `if err != nil {}` and empty Ruby `rescue` |
+| `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby `rescue` |
 | `placeholder-code` | high | `// ... existing code ...`, `// TODO: implement` |
 | `catch-rethrow` | medium | A catch block that only rethrows |
 | `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `dbg!`, `binding.pry`, `var_dump()`, `print(f"{x=}")` |
@@ -172,12 +207,15 @@ slop-check checks these languages and file types:
 | Text | Markdown, MDX and plain text, checked for buzzwords only |
 
 A few rules need to understand the code itself. `empty-catch` knows
-`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C# and PHP, plus empty
-promise handlers in JavaScript and TypeScript, Python `except`, Go
-`if err != nil {}` and Ruby `rescue`. `type-escape` covers
-TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby `binding.pry`,
-`binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and Python
-`print(f"{x=}")` and `print("here")`, each only in its own language. Files in other languages are skipped.
+`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C#, C++, Dart and PHP,
+empty handlers on discarded promise chains in JavaScript and TypeScript,
+Python `except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape`
+covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
+`binding.pry`, `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
+Python `print(f"{x=}")` and `print("here")`, each only in its own language.
+Ruby checks also cover `Rakefile`, `Gemfile`, `.rake`, `.gemspec` and `.ru`
+files, and PHP checks also cover `.phtml` templates. Files in other languages
+are skipped.
 
 ## Quiet on human code
 
@@ -198,7 +236,7 @@ also why AI credit lines in commits are off by default: many teams require them.
 
 ## Config
 
-Optional `.slopcheckrc.json` in the repo root. Command line flags win over it.
+Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A broken config (bad JSON, a non-object, or an invalid `maxScore`) is a usage error: slop-check exits `2` instead of running with defaults. Unknown keys, unknown rule names, and a wrong type for `rules` or `ignore` only give a warning.
 
 ```json
 {
@@ -216,7 +254,8 @@ at any depth.
 On the command line, `--ignore <glob>` adds a pattern on top of this list. Repeat
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
 
-Dependencies, build output, lockfiles and minified files are skipped already.
+Dependencies, build output, lockfiles, minified files and generated code (`*.pb.go`, `*_pb2.py`, `*_pb2_grpc.py`, `*.g.dart`, `*.freezed.dart`, `*.pb.dart`, `*.pbenum.dart`, `*.pbgrpc.dart`, `*.pbjson.dart`) are skipped already.
+A Go file whose header holds the [generated-code marker](https://go.dev/s/generatedcode) (`// Code generated ... DO NOT EDIT.`) is skipped too, whatever its name.
 Add `slop-check-ignore` anywhere on a line to skip that line.
 
 ## Git pre-commit hook
@@ -233,7 +272,7 @@ To use slop-check with the [pre-commit](https://pre-commit.com) framework, add t
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.3.0
+    rev: v1.4.0
     hooks:
       - id: slop-check
         args: [--max-score, '30']
@@ -248,7 +287,7 @@ findings without a score limit, set `verbose: true` on the hook:
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.3.0
+    rev: v1.4.0
     hooks:
       - id: slop-check
         verbose: true
@@ -270,7 +309,7 @@ slop-check [base]          check the current branch against base
   -v, --version            show the version
 ```
 
-Exit codes: `0` done, `1` score above `--max-score`, `2` usage or git error.
+Exit codes: `0` done, `1` score above `--max-score`, `2` usage, git error, or a broken `.slopcheckrc.json`.
 
 `--json` prints `{ score, label, maxScore, passed, base, mode, files, addedLines, findings }`.
 `maxScore` is the active score limit (`number` or `null`) and `passed` is `true` when the
@@ -363,8 +402,18 @@ Thank you to everyone who has made slop-check better:
 [isodev](https://github.com/iyazici00),
 [Panda](https://github.com/PandaHUN777),
 [Mrityunjay Tiwari](https://github.com/mrityunjay5004),
-[Rachita Laad](https://github.com/RACHITALAAD) and
-[MOHAMED NDOUMGHAR](https://github.com/mndoumghar).
+[Rachita Laad](https://github.com/RACHITALAAD),
+[MOHAMED NDOUMGHAR](https://github.com/mndoumghar),
+[RyZe](https://github.com/ryzetv7505),
+[Belal Embaby](https://github.com/Bembaby),
+[Lucas Longo](https://github.com/monchorox),
+[yztutu](https://github.com/yztutu),
+[Shahid Shamim Shah](https://github.com/imshah-id),
+[KiranSinha](https://github.com/KiranSinha872),
+[Tanveer Singh](https://github.com/tanveerchana),
+[Tira](https://github.com/dongheun89),
+[LittlePhantom20](https://github.com/Phantom6Paradise7) and
+[Hemino](https://github.com/miscos330).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.

@@ -24,21 +24,108 @@ describe('empty-catch', () => {
     assert.ok(ruleIds('a.go', lines('if err != nil {}')).includes('empty-catch'));
     assert.ok(ruleIds('a.go', lines('if err != nil { }')).includes('empty-catch'));
     assert.ok(ruleIds('a.go', lines('if err != nil {', '}')).includes('empty-catch'));
-        assert.ok(ruleIds('a.go', lines('if err := write(); err != nil {', '}')).includes('empty-catch'));
-        assert.ok(ruleIds('a.go', lines('if err := read(); err != nil {}')).includes('empty-catch'));  
+    assert.ok(ruleIds('a.go', lines('if err := write(); err != nil {', '}')).includes('empty-catch'));
+    assert.ok(ruleIds('a.go', lines('if err := read(); err != nil {}')).includes('empty-catch'));
+    assert.ok(ruleIds('a.cs', lines('} catch (Exception e)', '{', '}')).includes('empty-catch'));
+    assert.ok(ruleIds('a.java', lines('} catch (Exception e)', '{', '}')).includes('empty-catch'));
   });
   test('leaves deliberate ignores alone (calibration)', () => {
     assert.ok(!ruleIds('a.ts', lines('try { a() } catch {}')).includes('empty-catch'));
     assert.ok(!ruleIds('a.py', lines('except ImportError:', '    pass')).includes('empty-catch'));
     assert.ok(!ruleIds('a.py', lines('except StopIteration: pass')).includes('empty-catch'));
   });
+  test('leaves a catch whose name says the error is dropped on purpose (#74)', () => {
+    assert.ok(!ruleIds('a.js', lines('try { return JSON.parse(text); } catch (_) {}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.js', lines('try { return JSON.parse(text); } catch (_error) {}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.js', lines('try { return JSON.parse(text); } catch (ignored) {}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.java', lines('    try { stream.close(); } catch (IOException ignored) {}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.kt', lines('  try { stream.close() } catch (_: IOException) {}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.js', lines('try { return JSON.parse(text); } catch (ignore) {}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.java', lines('} catch (IOException ignored) {', '}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.dart', lines('  } catch (_, stack) {}')).includes('empty-catch'));
+  });
+  test('still flags a catch that names a real error (#74)', () => {
+    assert.ok(ruleIds('a.js', lines('} catch (e) {}')).includes('empty-catch'));
+    assert.ok(ruleIds('a.js', lines('} catch (error) {', '}')).includes('empty-catch'));
+    assert.ok(ruleIds('a.java', lines('try { close(); } catch (IOException e) {}')).includes('empty-catch'));
+    assert.ok(ruleIds('a.kt', lines('fun run() { try { close() } catch (e: IOException) {} }')).includes('empty-catch'));
+    assert.ok(ruleIds('a.dart', lines('  } catch (e, _) {}')).includes('empty-catch'));
+  });
+  test('leaves deliberate PHP catch names alone (#135)', () => {
+    for (const name of ['$ignore', '$ignored', '$_', '$_error']) {
+      assert.ok(!ruleIds('a.php', lines(`} catch (Exception ${name}) {}`)).includes('empty-catch'), name);
+      assert.ok(!ruleIds('a.php', lines(`} catch (Throwable ${name}) {`, '}')).includes('empty-catch'), name);
+    }
+  });
+  test('leaves deliberate C++ catch names alone (#135)', () => {
+    for (const params of [
+      'const std::exception& ignored',
+      'std::exception &ignored',
+      'std::exception *ignored',
+      'const std::exception& ignore',
+      'const std::exception& _error',
+    ]) {
+      assert.ok(!ruleIds('a.cpp', lines(`} catch (${params}) {}`)).includes('empty-catch'), params);
+      assert.ok(!ruleIds('a.cpp', lines(`} catch (${params}) {`, '}')).includes('empty-catch'), params);
+    }
+  });
+  test('still flags real PHP and C++ catch names (#135)', () => {
+    for (const [path, params] of [
+      ['a.php', 'Exception $e'],
+      ['a.cpp', 'const std::exception& e'],
+      ['a.cpp', 'std::exception &error'],
+      ['a.cpp', 'std::ignored& error'],
+    ]) {
+      assert.ok(ruleIds(path, lines(`} catch (${params}) {}`)).includes('empty-catch'), params);
+      assert.ok(ruleIds(path, lines(`} catch (${params}) {`, '}')).includes('empty-catch'), params);
+    }
+  });
+  test('leaves type-only catches alone in C++, C# and PHP (#137)', () => {
+    for (const [path, params] of [
+      ['a.cpp', '...'],
+      ['a.cpp', 'const std::exception&'],
+      ['a.cpp', 'std::exception'],
+      ['a.cs', 'IOException'],
+      ['a.php', 'Exception'],
+    ]) {
+      assert.ok(!ruleIds(path, lines(`} catch (${params}) {}`)).includes('empty-catch'), `${path}: ${params}`);
+      assert.ok(!ruleIds(path, lines(`} catch (${params}) {`, '}')).includes('empty-catch'), `${path}: ${params}`);
+    }
+  });
+  test('still flags named catches in C++, C#, PHP, JS and Dart (#137)', () => {
+    for (const [path, params] of [
+      ['a.cpp', 'const std::exception& e'],
+      // A name written right after the & or * is still a name (#144).
+      ['a.cpp', 'std::exception&e'],
+      ['a.cpp', 'std::exception*e'],
+      ['a.cs', 'IOException e'],
+      ['a.php', 'Exception $e'],
+      ['a.js', 'e'],
+      ['a.dart', 'e'],
+    ]) {
+      assert.ok(ruleIds(path, lines(`} catch (${params}) {}`)).includes('empty-catch'), `${path}: ${params}`);
+      assert.ok(ruleIds(path, lines(`} catch (${params}) {`, '}')).includes('empty-catch'), `${path}: ${params}`);
+    }
+  });
+  test('reads a catch type with a comma inside its template arguments as one type (#141)', () => {
+    const flagged = (path, params) => ruleIds(path, lines(`} catch (${params}) {}`)).includes('empty-catch');
+    assert.ok(flagged('a.cpp', 'const std::pair<int, int>& e'));
+    assert.ok(flagged('a.cs', 'MyEx<A, B> e'));
+    assert.ok(!flagged('a.cpp', 'const std::pair<int, int>& ignored'));
+    assert.ok(!flagged('a.cpp', 'const std::pair<int, int>&'));
+    // Dart still reads the first of its two names.
+    assert.ok(flagged('a.dart', 'e, _'));
+    assert.ok(!flagged('a.dart', '_, stack'));
+  });
   test('leaves handled errors alone', () => {
     assert.ok(!ruleIds('a.js', lines('} catch (e) { log(e) }')).includes('empty-catch'));
     assert.ok(!ruleIds('a.js', lines('} catch (e) {', '  log(e);')).includes('empty-catch'));
     assert.ok(!ruleIds('a.go', lines('if err != nil { return err }')).includes('empty-catch'));
     assert.ok(!ruleIds('a.go', lines('if err != nil {', '  return err')).includes('empty-catch'));
-        assert.ok(!ruleIds('a.go', lines('if err := run(); err != nil {', '  return err')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.go', lines('if err := run(); err != nil {', '  return err')).includes('empty-catch'));
     assert.ok(!ruleIds('a.go', lines('if err != nil {', '} else {', '  fallback()', '}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.cs', lines('} catch (Exception e)', '{', '  Log(e);', '}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.cs', lines('} catch (Exception e)', '{', '  // ignore: not found yet', '}')).includes('empty-catch'));
   });
   test('needs the closing line to be added right below', () => {
     assert.ok(!ruleIds('a.js', [[3, '} catch (err) {'], [9, '}']]).includes('empty-catch'));
@@ -116,6 +203,13 @@ describe('empty-catch', () => {
     assert.ok(flagged('rescue ::StandardError => e', 'end'));
     assert.ok(flagged('  rescue => e', '  end'));
   });
+
+  test('checks rescues in files with alternate Ruby names', () => {
+    for (const path of ['tasks/build.rake', 'pkg/Rakefile', 'Gemfile', 'pkg.gemspec', 'config.ru']) {
+      assert.ok(ruleIds(path, lines('rescue', 'end')).includes('empty-catch'), path);
+      assert.ok(!ruleIds(path, lines('rescue', '  raise', 'end')).includes('empty-catch'), path);
+    }
+  });
   test('flags Ruby rescue blocks with only blank lines in them', () => {
     const flagged = (...texts) => ruleIds('a.rb', lines(...texts)).includes('empty-catch');
     assert.ok(flagged('rescue => e', '', 'end'));
@@ -184,10 +278,38 @@ describe('catch-rethrow', () => {
     assert.ok(ruleIds('a.js', lines('} catch (error) {', '  throw error;')).includes('catch-rethrow'));
     assert.ok(ruleIds('a.py', lines('except ValueError as e:', '    raise')).includes('catch-rethrow'));
     assert.ok(ruleIds('a.py', lines('except ValueError as e:', '    raise e')).includes('catch-rethrow'));
+    assert.ok(ruleIds('a.cs', lines('} catch (Exception e)', '{', '  throw;', '}')).includes('catch-rethrow'));
+    assert.ok(ruleIds('a.cs', lines('} catch (Exception e)', '{', '  throw e;', '}')).includes('catch-rethrow'));
+    assert.ok(ruleIds('a.cs', lines('} catch (Exception e) { throw; }')).includes('catch-rethrow'));
+    assert.ok(ruleIds('a.cs', lines('} catch (e) { throw; }')).includes('catch-rethrow'));
+    assert.ok(ruleIds('a.cs', lines('} catch (e) {', '  throw;')).includes('catch-rethrow'));
+    assert.ok(ruleIds('a.cs', lines('} catch (Exception e) {', '  throw;')).includes('catch-rethrow'));
+    assert.ok(ruleIds('a.java', lines('} catch (IOException e) {', '  throw e;', '} finally {')).includes('catch-rethrow'));
+  });
+  test('preserves a rethrow before a sibling Python handler', () => {
+    for (const statement of ['raise', 'raise e']) {
+      const block = ['  except PermissionError as e:', '    ' + statement];
+      for (const handler of ['  except OSError:', '  except:']) {
+        assert.ok(!ruleIds('a.py', lines(...block, handler)).includes('catch-rethrow'));
+      }
+      for (const clause of ['  else:', '  finally:', 'except OSError:']) {
+        assert.ok(ruleIds('a.py', lines(...block, clause)).includes('catch-rethrow'));
+      }
+    }
+    assert.ok(!ruleIds('a.py', lines('  except PermissionError:', '    raise', '', '  # anything else', '  except OSError:')).includes('catch-rethrow'));
   });
   test('leaves wrapped errors alone', () => {
     assert.ok(!ruleIds('a.js', lines('} catch (e) { throw new AppError(e) }')).includes('catch-rethrow'));
     assert.ok(!ruleIds('a.py', lines('except KeyError as e:', '    raise ValueError("bad")')).includes('catch-rethrow'));
+    assert.ok(!ruleIds('a.cs', lines('} catch (Exception e)', '{', '  throw new AppError(e);', '}')).includes('catch-rethrow'));
+    assert.ok(!ruleIds('a.js', lines('} catch (e) {', '  throw other;')).includes('catch-rethrow'));
+  });
+  test('leaves a rethrow that lets one error type skip a later catch (calibration)', () => {
+    assert.ok(!ruleIds('a.java', lines('} catch (RuntimeException e) {', '  throw e;', '} catch (Exception e) {')).includes('catch-rethrow'));
+    assert.ok(!ruleIds('a.java', lines('catch (IOException e)', '{', '  throw e;', '}', 'catch (Exception e) {')).includes('catch-rethrow'));
+    assert.ok(!ruleIds('a.cs', lines('catch (OperationCanceledException)', '{', '  throw;', '}', 'catch (Exception e)')).includes('catch-rethrow'));
+    assert.ok(!ruleIds('a.cs', lines('} catch (OperationCanceledException) { throw; }', 'catch (Exception e)')).includes('catch-rethrow'));
+    assert.ok(!ruleIds('a.cs', lines('} catch (OperationCanceledException) { throw; } catch (Exception e) { Log(e); }')).includes('catch-rethrow'));
   });
 });
 
@@ -219,5 +341,282 @@ describe('restating-comment', () => {
   });
   test('needs the code line to be added right below', () => {
     assert.ok(!ruleIds('a.js', [[1, '// return the result'], [5, 'return result;']]).includes('restating-comment'));
+  });
+});
+
+describe('lines that start with * outside a block comment (#34)', () => {
+  test('a continued expression after a code line is code', () => {
+    assert.deepEqual(ruleIds('a.go', lines('total := price', '\t* quantity // TODO: implement')), ['placeholder-code']);
+    assert.deepEqual(ruleIds('a.js', lines('const total = price', '  * console.debug(total);')), ['debug-leftover']);
+  });
+
+  test('doc comment lines are still comments', () => {
+    assert.deepEqual(ruleIds('a.js', lines('/**', ' * console.debug(total);', ' */', 'function a() {}')), []);
+    assert.deepEqual(ruleIds('a.c', lines('/*', '*out = console.debug(x);', '*/')), []);
+    // With no line above to read, a * line may sit inside a block the change did not touch.
+    assert.deepEqual(ruleIds('a.js', [[12, ' * console.debug(total);']]), []);
+    assert.deepEqual(ruleIds('a.js', [[3, 'const a = 1; // set'], [12, ' * console.debug(total);']]), []);
+  });
+});
+
+describe('Perl POD and __END__/__DATA__ documentation', () => {
+  test('skips code rules inside POD blocks and after __END__ or __DATA__', () => {
+    assert.deepEqual(
+      ruleIds('tool.pl', lines(
+        '#!/usr/bin/perl',
+        'use strict;',
+        'use warnings;',
+        'print "done\\n";',
+        '__END__',
+        '=head1 SYNOPSIS',
+        '    use My::Tool;',
+        '    my $tool = My::Tool->new;',
+        '    # your code here',
+        '=cut',
+      )),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds('lib/Tool.pm', lines(
+        'package Tool;',
+        '__DATA__',
+        '# ... rest of the class here',
+      )),
+      [],
+    );
+  });
+
+  test('flags code outside POD, including code after =cut', () => {
+    assert.deepEqual(
+      ruleIds('lib/Tool.pm', lines(
+        '=head1 SYNOPSIS',
+        '    # your code here',
+        '=cut',
+        'sub run {',
+        '    # your code here',
+        '}',
+      )),
+      ['placeholder-code'],
+    );
+  });
+
+  test('does not treat =head1 or __END__ as POD in non-Perl files', () => {
+    assert.deepEqual(
+      ruleIds('script.rb', lines('=head1 SYNOPSIS', '# your code here', '=cut')),
+      ['placeholder-code'],
+    );
+  });
+});
+
+describe('Python docstrings (#38)', () => {
+  function findings(path, numberedLines) {
+    const lines = numberedLines.map(([number, text]) => ({ number, text }));
+    return checkFile({ path, lines }, DEFAULT_RULES).map((finding) => `${finding.rule}:${finding.line}`);
+  }
+
+  test('flags disclaimers, narration and placeholders in single-line and multi-line docstrings', () => {
+    assert.deepEqual(
+      findings('users.py', lines(
+        'def get_user(user_id):',
+        '    """In a real application you would cache this."""',
+        '    return db.get(user_id)',
+        '',
+        'def get_team(',
+        '    team_id: int,',
+        ') -> Team:',
+        "    '''Load a team.",
+        '',
+        "    Here is the updated function with the retry.",
+        "    '''",
+        '    return db.get(team_id)',
+        '',
+        'class Cache:',
+        '    r"""',
+        '    ... rest of the class remains the same',
+        '    """',
+      )),
+      ['disclaimer-comment:2', 'narration-comment:10', 'placeholder-code:16'],
+    );
+  });
+
+  test('reads a module docstring at the top of the file', () => {
+    assert.deepEqual(
+      findings('tool.py', lines(
+        '#!/usr/bin/env python3',
+        '"""Command line tool.',
+        '',
+        'Note: in production you would want to add proper error handling.',
+        '"""',
+        'import sys',
+      )),
+      ['disclaimer-comment:4'],
+    );
+  });
+
+  test('does not read doctest lines as code', () => {
+    assert.deepEqual(
+      findings('greet.py', lines(
+        'def greet(name):',
+        '    """Greet someone.',
+        '',
+        '    >>> print("here")',
+        '    ... ',
+        '    here',
+        '    """',
+        '    return name',
+      )),
+      [],
+    );
+  });
+
+  test('leaves short docstrings above the code they document alone', () => {
+    assert.deepEqual(
+      findings('text.py', lines(
+        '    def spans(self, spans):',
+        '        """Set spans."""',
+        '        self._spans = spans[:]',
+      )),
+      [],
+    );
+  });
+
+  test('keeps other triple-quoted strings as code', () => {
+    assert.deepEqual(
+      findings('queries.py', lines(
+        'NOTE = """In a real application you would cache this."""',
+        'def run():',
+        '    x = 1',
+        '    """In a real application you would cache this."""',
+        'class A: pass',
+        '"""In a real application you would cache this."""',
+      )),
+      [],
+    );
+  });
+
+  test('reads a # comment below a docstring as a new comment', () => {
+    assert.deepEqual(
+      findings('settings.py', lines(
+        'def load(path):',
+        '    """Load the settings."""',
+        '    # Parse the config file',
+        '    config = parse_config_file(path)',
+      )),
+      ['restating-comment:3'],
+    );
+  });
+
+  test('leaves version notes in a docstring alone', () => {
+    assert.deepEqual(
+      findings('client.py', lines(
+        'class Client:',
+        '    """An API client.',
+        '',
+        '    .. versionchanged:: 2.0',
+        '',
+        '        Added support for async transports.',
+        '    """',
+      )),
+      [],
+    );
+  });
+
+  test('does not read a header inside a code string as a docstring header', () => {
+    assert.deepEqual(
+      findings('gen.py', lines(
+        'TEMPLATE = """',
+        'class Foo:',
+        '"""',
+        'print("here")',
+      )),
+      ['debug-leftover:4'],
+    );
+  });
+
+  test('does not follow a docstring across a gap in the diff', () => {
+    assert.deepEqual(
+      findings('users.py', [
+        [1, 'def get_user(user_id):'],
+        [2, '    """Load a user.'],
+        [9, '    In a real application you would cache this.'],
+      ]),
+      [],
+    );
+  });
+});
+
+describe('Rust #[cfg(test)] items (#148)', () => {
+  function debugLines(numberedLines) {
+    const found = checkFile({ path: 'src/lib.rs', lines: numberedLines.map(([number, text]) => ({ number, text })) }, DEFAULT_RULES);
+    return found.filter((finding) => finding.rule === 'debug-leftover').map((finding) => finding.line);
+  }
+
+  test('reads a cfg(test) module as test code and the code around it as code', () => {
+    assert.deepEqual(debugLines(lines(
+      'pub fn parse(input: &str) -> usize {',
+      '    dbg!(input);',
+      '    input.len()',
+      '}',
+      '',
+      '#[cfg(test)]',
+      'mod tests {',
+      '    use super::*;',
+      '',
+      '    #[test]',
+      '    fn parses() {',
+      '        let size = parse("abc");',
+      '        dbg!(size);',
+      '        assert_eq!(size, 3);',
+      '    }',
+      '}',
+      '',
+      'pub fn after() {',
+      '    dbg!(1);',
+      '}',
+    )), [2, 19]);
+  });
+
+  test('ends the item at its own closing brace, not at a brace in a string or char', () => {
+    assert.deepEqual(debugLines(lines(
+      '#[cfg(test)]',
+      '#[allow(unused)]',
+      'mod tests {',
+      '    fn braces() {',
+      '        let open = "{ not a block";',
+      '        let close = \'}\';',
+      '        dbg!(open, close); // }',
+      '    }',
+      '}',
+      'fn real() { dbg!(2); }',
+    )), [10]);
+  });
+
+  test('a cfg(test) item with no body covers only itself', () => {
+    assert.deepEqual(debugLines(lines(
+      '#[cfg(test)]',
+      'mod tests;',
+      'fn real() {',
+      '    dbg!(3);',
+      '}',
+      '#[cfg(test)] fn helper() { dbg!(4); }',
+      'fn other() { dbg!(5); }',
+    )), [4, 7]);
+  });
+
+  test('stops at a gap in the added lines, where the item end is not known', () => {
+    assert.deepEqual(debugLines([
+      [5, '#[cfg(test)]'],
+      [6, 'mod tests {'],
+      [7, '    fn a() { dbg!(1); }'],
+      [40, 'fn real() {'],
+      [41, '    dbg!(2);'],
+      [42, '}'],
+    ]), [41]);
+  });
+
+  test('other cfg attributes and other languages are not test code', () => {
+    assert.deepEqual(debugLines(lines('#[cfg(feature = "trace")]', 'fn trace() {', '    dbg!(1);', '}')), [3]);
+    const js = checkFile({ path: 'a.js', lines: lines('// #[cfg(test)]', 'function a() {', '  console.debug(x);', '}').map(([number, text]) => ({ number, text })) }, DEFAULT_RULES);
+    assert.ok(js.some((finding) => finding.rule === 'debug-leftover'));
   });
 });

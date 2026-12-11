@@ -3,6 +3,11 @@
 // so "https://x.io" and color: "#fff" are not comments.
 
 const MARKERS = { slash: '//', hash: '#', dash: '--' };
+
+// A line inside a /* ... */ block starts with `*` and then a space, another `*`, the `/`
+// that closes it, or nothing. A `*` glued to a name or a paren is code: a pointer write
+// such as `*out = 0` (#34).
+export const BLOCK_LINE_STAR = /^\*(?:[\s*/]|$)/;
 const QUOTES = ['"', "'", '`'];
 const REGEX_PREFIX_KEYWORDS = new Set([
   'return',
@@ -88,7 +93,15 @@ function skipRegexLiteral(text, start) {
   return -1;
 }
 
-function findInlineMarker(text, marker) {
+// A Rust lifetime such as 'a or 'static has no closing quote, so it is not
+// the start of a character literal. A character literal such as 'a' or '/'
+// does close, and still hides any marker inside it.
+function isRustLifetime(text, index) {
+  const match = /^'[A-Za-z_][A-Za-z0-9_]*/.exec(text.slice(index));
+  return match !== null && text[index + match[0].length] !== "'";
+}
+
+function findInlineMarker(text, marker, extension = '') {
   let quote = null;
 
   for (let i = 0; i < text.length; i += 1) {
@@ -104,6 +117,9 @@ function findInlineMarker(text, marker) {
     }
 
     if (QUOTES.includes(char)) {
+      if (char === "'" && extension === 'rs' && isRustLifetime(text, i)) {
+        continue;
+      }
       quote = char;
       continue;
     }
@@ -127,7 +143,7 @@ function findInlineMarker(text, marker) {
   return -1;
 }
 
-export function getComment(text, style) {
+export function getComment(text, style, extension = '') {
   const trimmed = text.trimStart();
 
   if (style === 'slash') {
@@ -135,7 +151,7 @@ export function getComment(text, style) {
     if (endTrimmed.startsWith('{/*') && endTrimmed.endsWith('*/}')) {
       return cleanBlockComment(endTrimmed.slice(1, -1).trim());
     }
-    if (trimmed.startsWith('/*') || trimmed.startsWith('*')) {
+    if (trimmed.startsWith('/*') || BLOCK_LINE_STAR.test(trimmed)) {
       return cleanBlockComment(trimmed);
     }
   }
@@ -144,7 +160,7 @@ export function getComment(text, style) {
   }
 
   const marker = MARKERS[style];
-  const index = findInlineMarker(trimmed, marker);
+  const index = findInlineMarker(trimmed, marker, extension);
   if (index === -1) {
     return null;
   }

@@ -17,8 +17,8 @@ This file is full of bad examples on purpose, so the repo's own config ignores i
 
 High. On by default.
 
-Catches a named `catch` block with nothing in it, an empty promise `.catch()`
-handler in JavaScript or TypeScript, a broad Python `except` (`except:`,
+Catches a named `catch` block with nothing in it, an empty `.catch()` handler
+on a discarded promise chain in JavaScript or TypeScript, a broad Python `except` (`except:`,
 `except Exception:`) that only says `pass`, an empty Go
 `if err != nil` block, or a broad Ruby `rescue` (`rescue`, `rescue => e`,
 `rescue StandardError => e`, `rescue Exception`) followed directly by `end`.
@@ -50,6 +50,10 @@ A comment immediately before or on an empty promise handler can explain a
 deliberate ignore. A handler that returns a fallback value, such as
 `() => null`, is also allowed.
 
+The promise check skips held receivers and results after an assignment,
+`return`, `yield` or an earlier arrow on the line. Calls inside an arrow
+callback and `.catch()` on a held promise can therefore pass silently.
+
 ```go
 // Bad
 if err != nil {
@@ -77,7 +81,10 @@ rescue => e
 end
 ```
 
-Not flagged: `catch {}` without a name, `except ImportError: pass`, and a Ruby
+Not flagged: `catch {}` without a name, a catch whose name says the error is
+dropped on purpose (`_`, `_error`, `ignored`, as in `catch (ignored) {}`,
+`catch (IOException ignored) {}` or `catch (_: IOException) {}`),
+`except ImportError: pass`, and a Ruby
 `rescue` with a specific error class (such as `rescue LoadError`) or a comment
 explaining why the error is ignored. These are usually deliberate choices.
 
@@ -86,7 +93,9 @@ explaining why the error is ignored. These are usually deliberate choices.
 High. On by default.
 
 Catches comments such as `// ... existing code ...`, `// ... rest of the code`,
-`// TODO: implement`, `// your code here` and `# implementation goes here`.
+`// ... (rest of the code remains the same)`, `// Rest of the code remains unchanged`,
+`// [existing code]`, `// ... keep the rest as is`, `// TODO: implement`,
+`// your code here` and `# implementation goes here`.
 
 Why: these come from pasting a chat answer that only showed part of the file. The
 real code is missing.
@@ -122,10 +131,17 @@ except ValueError as e:
     raise
 ```
 
+In C#, a bare `throw;` counts as throwing the same error again.
+
+Not flagged: a catch that only rethrows when another catch of the same `try`
+follows it, such as Python `except PermissionError: raise` before
+`except OSError:`, or Java `catch (FileNotFoundException e) { throw e; }` before
+`catch (IOException e)`. It lets that error skip the broader handler.
+
 ## debug-leftover
 
-Medium. On by default. Skips test files and files in `scripts/`, `script/`,
-`bin/`, `tools/` and `cli/`.
+Medium. On by default. Skips test files, example files and files in `scripts/`,
+`script/`, `bin/`, `tools/` and `cli/`.
 
 Catches `debugger`, `breakpoint()`, `pdb.set_trace()`, `console.debug(...)`,
 `console.log('label:', value)` and `console.log` calls whose text says `debug`,
@@ -182,7 +198,9 @@ Medium. On by default.
 
 Catches comments that start by describing the edit: `// Updated to use ...`,
 `// Changed from ...`, `// Added error handling`, `// Fixed the bug where ...`,
-`// New: ...`.
+`// New: ...`. `// Switched`, `// Moved` and `// Converted` count only together with
+what the edit is for (`// Converted to use ...`), because `// Converted to UTC before
+we compare` describes the value.
 
 Why: the next reader needs to know what the code does, not what it used to do.
 That history belongs in the commit message.
@@ -202,8 +220,8 @@ const user = cache.get(id);
 Medium. On by default.
 
 Catches comments where the assistant talks to the person who prompted it:
-`// Let me ...`, `// I've added ...`, `// I'll ...`, `// As requested, ...`,
-`// Now let's ...`, `// Step 1: ...`.
+`// Let me ...`, `// I've added ...`, `// I'll add ...`, `// As requested, ...`,
+`// Now let's ...`, `// Here's the updated ...`, `// Hope this helps`.
 
 Why: the comment was written for the chat, not for the next reader.
 
@@ -214,6 +232,9 @@ if (!user) return null;
 ```
 
 "Let's" and "here we" alone are not flagged. Human code uses them all the time.
+`I've`, `I have` and `I'll` count only when an edit verb follows, as in
+`I've added` or `I'll update`. So `I have to ...`, `I have no idea ...` and
+`I'll keep ...` are not flagged.
 
 ## disclaimer-comment
 
@@ -221,7 +242,9 @@ Medium. On by default.
 
 Catches comments such as `// In a real application you would ...`,
 `// For demonstration purposes`, `// This is a simplified version`,
-`// You may want to add ...`, `// In production you would ...`.
+`// You may want to add ...`, `// In production you would ...`. `// You may want to
+call ...` without a word such as `add`, `harden` or `replace` is advice to the caller,
+and `// This is a mock ...` in a test file labels a fake, so neither is flagged.
 
 Why: this is production code. If the thing matters, do it now or open an issue.
 
@@ -233,8 +256,11 @@ user.password = input.password;
 
 ## placeholder-value
 
-Medium. On by default. Skips markdown, test files and files such as
-`.env.example` or `config.sample.json`.
+Medium. On by default. Skips markdown, test files, example files and files such
+as `.env.example` or `config.sample.json`. An example file is one named
+`*.example.*` or `*.sample.*`, or any file inside an `example`, `examples`,
+`sample`, `samples`, `demo`, `demos` or `fixtures` folder. Folders under `java/`,
+`kotlin/`, `scala/` or `groovy/` are a package name, so `com/example/demo` is not one.
 
 Catches values like `your-api-key-here`, `YOUR_API_KEY`, `"<your-server-url>"`,
 `REPLACE_ME` and `"changeme"` in code.

@@ -9,8 +9,12 @@ inputs:
     description: Fail the job when the slop score is above this number (0 to 100). An empty input uses maxScore from .slopcheckrc.json if set.
     required: false
     default: ''
+  working-directory:
+    description: Folder inside the workspace that holds the repository to check, for a repository checked out with actions/checkout path. It does not narrow the check to part of a repository; the whole repository that holds the folder is checked. Empty uses the workspace itself. A path outside the workspace fails the job.
+    required: false
+    default: ''
   comment:
-    description: Post one PR comment with the score and keep it updated. Set to false to only write the job summary. Any value other than true or false fails the job.
+    description: Post one PR comment with the score and keep it updated. Set to false to only write the job summary. Use on-findings to create a comment only for findings and keep existing reports up to date. Any other value fails the job.
     required: false
     default: 'true'
   annotations:

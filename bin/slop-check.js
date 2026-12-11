@@ -121,6 +121,12 @@ function main() {
   for (const warning of config.warnings) {
     process.stderr.write(`slop-check: warning: ${warning}\n`);
   }
+  for (const error of config.errors) {
+    process.stderr.write(`slop-check: error: ${error}\n`);
+  }
+  if (config.errors.length > 0) {
+    return 2;
+  }
   if (flags.ignore) {
     config.ignore = [...config.ignore, ...flags.ignore];
   }
@@ -132,6 +138,11 @@ function main() {
     mode = 'all';
   }
   const result = runCheck({ cwd: process.cwd(), mode, ref: parsed.positionals[0], config });
+  if (result.baseMissing) {
+    process.stderr.write(
+      'slop-check: no base branch found, checking uncommitted changes only. Pass a base, for example: slop-check trunk\n',
+    );
+  }
   const maxScore = flagMaxScore === null ? config.maxScore : flagMaxScore;
   const passed = maxScore === null || result.score <= maxScore;
 

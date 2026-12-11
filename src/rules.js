@@ -11,7 +11,11 @@ const TYPESCRIPT_EXTENSIONS = ['ts', 'tsx', 'mts', 'cts'];
 const JAVASCRIPT_EXTENSIONS = ['js', 'jsx', 'mjs', 'cjs', ...TYPESCRIPT_EXTENSIONS];
 
 const PLACEHOLDER_CODE = [
-  /^(?:\.{3}|…)\s*(?:existing|rest of|remaining|other|previous|unchanged)\b/i,
+  /^(?:\.{3}|…)\s*[([]?\s*(?:existing|rest of|remaining|other|previous|unchanged|keep (?:the )?rest)\b/i,
+  // The same leftover worded as a sentence or a bracketed tag (#36). The sentence must end
+  // after "the same" or "unchanged", so "rest of the code runs after login" stays quiet.
+  /^(?:the\s+)?rest of (?:the|this|your)\s+(?:code|file|component|function|implementation|class|module|method|logic|body|script|page|template)\s+(?:remains|stays|is|are)\s+(?:the same|unchanged|as[- ]is|as before)\s*[.)]?$/i,
+  /^[([]\s*(?:(?:\.{3}|…)\s*)?(?:existing|previous|unchanged|other|remaining) code\s*(?:(?:\.{3}|…)\s*)?[)\]]$/i,
   /^todo:?\s*implement(?:\s+(?:this|me|it|here))?\s*\.?$/i,
   /\byour code (?:goes )?here\b/i,
   /\bimplementation goes here\b/i,
@@ -37,22 +41,38 @@ const DEBUG_BY_EXTENSION = {
 
 const TYPESCRIPT_ESCAPES = [/\bas any\b/, /:\s*any\b(?![\w$])/];
 
-const HISTORY_CHANGE = /^(?:updated|changed|modified|refactored|replaced|switched|moved|converted)\s+(?:to|from)\b/i;
+const HISTORY_CHANGE = /^(?:updated|changed|modified|refactored|replaced)\s+(?:to|from)\b/i;
+// A past participle also describes the state of a value ("Converted to UTC before we compare"),
+// so these three count as an edit only when they name what the edit is for.
+const HISTORY_SWAP = /^(?:switched|moved|converted)\s+(?:to|from)\s+(?:use|using|the new)\b/i;
 const HISTORY_VERB = /^(?:updated|changed|modified|added|removed|replaced|refactored|fixed)\s+([a-z]\S*)(?:\s+(\S+))?/i;
 const HISTORY_NEXT_WORDS = [
   'the', 'a', 'an', 'this', 'that', 'support', 'proper', 'missing', 'new', 'unused', 'extra',
   'redundant', 'old',
 ];
 
-const NARRATION = /^(?:let me|now let[’']s|as requested|as you requested|i[’']ve|i have|i[’']ll)/i;
+const NARRATION_PAST_VERBS = 'added|updated|fixed|removed|changed|implemented|created|refactored|modified|replaced|moved|adjusted|ensured|handled|wrapped|extracted|simplified|cleaned|restored|rewritten|switched|introduced|made|renamed|converted|included|optimized|corrected|improved';
+const NARRATION_FUTURE_VERBS = 'add|update|fix|remove|change|implement|create|refactor|modify|replace|move|adjust|ensure|handle|wrap|extract|simplify|clean|restore|rewrite|switch|introduce|make|rename|convert|include|optimize|correct|improve';
+// The assistant often puts a word such as "also" or "now" before the verb.
+const NARRATION_FILLER = String.raw`(?:(?:also|now|just|gone ahead and)\s+)?`;
+// Chat-answer openers are kept narrow: "here's the updated function" is narration,
+// but "here's the thing ..." and "here is the complete description" are ordinary
+// writing. "Sure," alone also starts a wrapped line such as "(make) sure, ...".
+const NARRATION = new RegExp(
+  String.raw`^(?:let me\b|now let[’']s|as requested|as you requested|(?:i[’']ve|i have)\s+${NARRATION_FILLER}(?:${NARRATION_PAST_VERBS})\b|i[’']ll\s+${NARRATION_FILLER}(?:${NARRATION_FUTURE_VERBS})\b|here(?:[’']s| is) the (?:updated|fixed|corrected|complete|full|final|refactored) (?:code|version|function|file|implementation|component|class|method|script|snippet)\b|sure(?:!|,\s+here\b)|certainly[!,]|hope this helps\b|feel free to (?:modify|adjust|change)\b)`,
+  'i',
+);
 
 const DISCLAIMERS = [
   /\bin a real(?:[- ]world)? (?:app|application|project|scenario|system|implementation)\b/i,
   /\bfor (?:demo|demonstration|illustration|illustrative|example) purposes\b/i,
-  /\bthis is a (?:simplified|basic|simple|naive|mock|placeholder)\b/i,
-  /\byou (?:may|might) want to\b/i,
+  /\bthis is a (?:simplified|basic|simple|naive) (?:version|implementation|example)\b/i,
+  /\byou (?:may|might) want to (?:add|harden|replace)\b/i,
   /\bin production,? you (?:would|should|might)\b/i,
 ];
+// A test file labels its fake with these words, which is why the rule skips them there.
+// The same words in production code are still a disclaimer.
+const TEST_DISCLAIMERS = [/\bthis is a (?:mock|placeholder)\b/i];
 
 const PLACEHOLDER_VALUES = [
   /your[-_ ]?(?:api[-_ ]?key|secret|token|password)[-_ ]?here/i,
@@ -62,6 +82,28 @@ const PLACEHOLDER_VALUES = [
   /\bREPLACE_ME\b/,
   /(['"`])changeme\1/i,
 ];
+
+// A placeholder is a value someone was meant to replace: "your-api-key-here",
+// `Bearer YOUR_API_KEY`, 'changeme'. Only the words written with spaces, such as
+// placeholder="Paste in your API key here", can be a sentence the user reads.
+// They are copy when another word comes right before them.
+const ASSIGNED = /[=:(\[,]\s*$/;
+const PROSE_BEFORE = /[A-Za-z]{2,}[.!?,]?\s+$/;
+
+function isPlaceholderValue(text) {
+  for (const pattern of PLACEHOLDER_VALUES) {
+    const match = pattern.exec(text);
+    if (match === null) {
+      continue;
+    }
+    const before = text.slice(0, match.index);
+    const inSentence = match[0].includes(' ') && !ASSIGNED.test(before) && PROSE_BEFORE.test(before);
+    if (!inSentence) {
+      return true;
+    }
+  }
+  return false;
+}
 
 // The copyright, registered and trademark signs count as pictographic in Unicode.
 const EMOJI = /(?![©®™])\p{Extended_Pictographic}/u;
@@ -87,8 +129,9 @@ const BUZZWORDS = [
 
 // `catch {}` without a name and `except ImportError: pass` are deliberate choices
 // in human code, so only a named catch or a broad Python except counts.
-const EMPTY_CATCH_SAME_LINE = /(?<!\.\s*)\bcatch\s*\([^)]*\)\s*\{\s*\}/;
-const CATCH_OPENS_BLOCK = /(?<!\.\s*)\bcatch\s*\([^)]*\)\s*\{\s*$/;
+const EMPTY_CATCH_SAME_LINE = /(?<!\.\s*)\bcatch\s*\(([^)]*)\)\s*\{\s*\}/;
+const CATCH_OPENS_BLOCK = /(?<!\.\s*)\bcatch\s*\(([^)]*)\)\s*\{\s*$/;
+const CATCH_NO_BRACE = /(?<!\.\s*)\bcatch\s*\(([^)]*)\)\s*$/;
 const PROMISE_CATCH_OPENS = String.raw`(?:\)\s*\??|^\s*)\.\s*catch\s*\(\s*(?:async\s*)?(?:(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^()]*\))\s*\{`;
 const EMPTY_PROMISE_CATCH = new RegExp(String.raw`${PROMISE_CATCH_OPENS}\s*\}\s*,?\s*\)`);
 const PROMISE_CATCH_OPENS_BLOCK = new RegExp(String.raw`${PROMISE_CATCH_OPENS}\s*$`);
@@ -112,7 +155,11 @@ const RUBY_RESCUE_SAME_LINE = new RegExp(String.raw`(?:^|[\s;])${RUBY_BROAD_RESC
 const RUBY_END_LINE = /^end\s*(?:#.*)?$/;
 
 const RETHROW_SAME_LINE = /\bcatch\s*\(\s*(\w+)\s*\)\s*\{\s*throw\s+(\w+)\s*;?\s*\}/;
-const CATCH_WITH_NAME_OPENS = /\bcatch\s*\(\s*(\w+)\s*\)\s*\{\s*$/;
+const RETHROW_BARE_SAME_LINE = /\bcatch\s*\([^)]*\)\s*\{\s*throw\s*;\s*\}/;
+const CATCH_NAME_OPENS = /\bcatch\s*\([^)]*?(\w+)\s*\)\s*\{\s*$/;
+const CATCH_NAME_NO_BRACE = /\bcatch\s*\([^)]*?(\w+)\s*\)\s*$/;
+const NEXT_CATCH_LINE = /^\}?\s*catch\b/;
+const NEXT_CATCH_SAME_LINE = /\{\s*throw\b[^}]*\}\s*catch\b/;
 
 const AI_ATTRIBUTION = [
   /^co-authored-by:.*\b(?:claude|copilot|cursor|chatgpt|openai|gemini|codeium|windsurf|devin)\b/i,
@@ -162,7 +209,7 @@ function withoutStrings(text) {
 }
 
 function isHistoryComment(comment) {
-  if (/^new:/i.test(comment) || HISTORY_CHANGE.test(comment)) {
+  if (/^new:/i.test(comment) || HISTORY_CHANGE.test(comment) || HISTORY_SWAP.test(comment)) {
     return true;
   }
   const match = HISTORY_VERB.exec(comment);
@@ -203,6 +250,39 @@ function promiseResultIsUsed(code) {
   return catchAt >= 0 && PROMISE_RESULT_USED.test(code.slice(0, catchAt));
 }
 
+const CPP_EXTS = new Set(['cpp', 'cc', 'cxx', 'hpp', 'hh', 'hxx', 'h']);
+
+function isTypeOnlyCatch(error, ext) {
+  if (ext === 'php') {
+    return !error.includes('$');
+  }
+  if (ext === 'cs') {
+    return !/\s/.test(error);
+  }
+  if (CPP_EXTS.has(ext)) {
+    // `std::exception&e` names its error even without a space after the & or * (#144).
+    return error === '...' || /[&*]$/.test(error) || !/[\s&*]/.test(error.replace(/^const\s+/, ''));
+  }
+  return false;
+}
+
+// A catch that names its error `_`, `_error`, `ignore` or `ignored` says the same thing as
+// `catch {}`: the error is dropped on purpose. Java writes the type first (`IOException ignored`)
+// and Kotlin writes the type after a colon (`_: IOException`).
+function isDeliberateCatchName(params, ext) {
+  // Dart can also name the stack trace (`catch (e, stack)`), and the error is
+  // the first name, so read that one instead of the last. Only Dart has a second
+  // name; elsewhere a comma sits inside a type such as `std::pair<int, int>` (#141).
+  const error = (ext === 'dart' ? params.split(',')[0] : params).trim();
+  if (error === '' || isTypeOnlyCatch(error, ext)) {
+    return true;
+  }
+  const withoutType = error.split(/(?<!:):(?!:)/)[0].trim();
+  const tokens = withoutType.split(/\s+/);
+  const name = tokens[tokens.length - 1].replace(/^[$&*]+/, '');
+  return name === 'ignore' || name === 'ignored' || name.startsWith('_');
+}
+
 function isEmptyCatch(ctx) {
   if (ctx.isCommentLine) {
     return false;
@@ -225,7 +305,21 @@ function isEmptyCatch(ctx) {
       return true;
     }
   }
-  return EMPTY_CATCH_SAME_LINE.test(code) || (CATCH_OPENS_BLOCK.test(code) && nextLine.startsWith('}'));
+  const sameLine = EMPTY_CATCH_SAME_LINE.exec(code);
+  if (sameLine && !isDeliberateCatchName(sameLine[1], ctx.file.extension)) {
+    return true;
+  }
+  const opensBlock = CATCH_OPENS_BLOCK.exec(code);
+  if (opensBlock !== null && !isDeliberateCatchName(opensBlock[1], ctx.file.extension) && nextLine.startsWith('}')) {
+    return true;
+  }
+  // Allman style: `catch (...)` with `{` on the next line.
+  const noBrace = CATCH_NO_BRACE.exec(code);
+  if (noBrace !== null && !isDeliberateCatchName(noBrace[1], ctx.file.extension)) {
+    const afterBrace = ctx.lookahead && ctx.lookahead[1] ? ctx.lookahead[1].text.trim() : '';
+    return nextLine === '{' && afterBrace.startsWith('}');
+  }
+  return false;
 }
 
 function isCatchRethrow(ctx) {
@@ -239,15 +333,53 @@ function isCatchRethrow(ctx) {
     if (!opens) {
       return false;
     }
+    // A re-raise before a sibling except lets that error skip the broader handler.
+    const following = ctx.lookahead.slice(1).find((line) => line.text.trim() && !line.isCommentLine);
+    const sameIndent = following && following.text.search(/\S/) === ctx.text.search(/\S/);
+    if (sameIndent && /^except\b/.test(following.text.trimStart())) {
+      return false;
+    }
     const name = /\bas\s+(\w+)\s*$/.exec(opens[1]);
     return nextLine === 'raise' || (name !== null && nextLine === `raise ${name[1]}`);
   }
+  if (!rethrowsTheSameError(ctx, code, nextLine)) {
+    return false;
+  }
+  // A catch that only rethrows still matters when another catch follows it:
+  // it lets this error type skip the broader handler below.
+  return !anotherCatchFollows(ctx, code);
+}
+
+function rethrowsTheSameError(ctx, code, nextLine) {
   const sameLine = RETHROW_SAME_LINE.exec(code);
   if (sameLine) {
     return sameLine[1] === sameLine[2];
   }
-  const opens = CATCH_WITH_NAME_OPENS.exec(code);
-  return opens !== null && new RegExp(`^throw\\s+${opens[1]}\\s*;?$`).test(nextLine);
+  if (RETHROW_BARE_SAME_LINE.test(code)) {
+    return true;
+  }
+  const opens = CATCH_NAME_OPENS.exec(code);
+  if (opens !== null) {
+    return isRethrowOf(nextLine, opens[1]);
+  }
+  const allman = CATCH_NAME_NO_BRACE.exec(code);
+  const following = ctx.lookahead || [];
+  if (allman !== null && nextLine === '{' && following[1]) {
+    return isRethrowOf(following[1].text.trim(), allman[1]);
+  }
+  return false;
+}
+
+function isRethrowOf(line, name) {
+  return line === 'throw;' || new RegExp(`^throw\\s+${name}\\s*;?$`).test(line);
+}
+
+function anotherCatchFollows(ctx, code) {
+  if (NEXT_CATCH_SAME_LINE.test(code)) {
+    return true;
+  }
+  const following = ctx.lookahead || [];
+  return following.some((line) => NEXT_CATCH_LINE.test(line.text.trim()));
 }
 
 function commentWords(comment) {
@@ -280,6 +412,11 @@ function isGoDocComment(ctx) {
 
 function isRestatingComment(ctx) {
   if (!ctx.isCommentLine || ctx.previousIsComment || ctx.next === null || ctx.next.isCommentLine) {
+    return false;
+  }
+  // A Python docstring documents the function's API, so a short one such as
+  // """Set spans.""" above `self._spans = spans` is expected, not a restatement.
+  if (ctx.isDocstring) {
     return false;
   }
   if (CODE_IN_COMMENT.test(ctx.comment) || BANNER.test(ctx.comment) || isGoDocComment(ctx)) {
@@ -334,7 +471,8 @@ export const RULES = [
     defaultOn: true,
     scope: 'line',
     message: 'Debug output left behind.',
-    appliesTo: (file) => isCodeFile(file) && !file.isTest && !isScriptFile(file),
+    // An example prints to show its output, so its `console.log` is the point (#73).
+    appliesTo: (file) => isCodeFile(file) && !file.isTest && !file.isExample && !isScriptFile(file),
     check: (ctx) => {
       if (ctx.isCommentLine) {
         return false;
@@ -380,7 +518,9 @@ export const RULES = [
     scope: 'line',
     message: 'Comments describe the code, not your edit. Put history in the commit.',
     appliesTo: isCodeFile,
-    check: (ctx) => ctx.comment !== null && !ctx.previousIsComment && isHistoryComment(ctx.comment),
+    // A docstring may record API history on purpose, such as the text under a
+    // Sphinx `.. versionchanged::` line.
+    check: (ctx) => ctx.comment !== null && !ctx.isDocstring && !ctx.previousIsComment && isHistoryComment(ctx.comment),
   },
   {
     id: 'narration-comment',
@@ -398,7 +538,8 @@ export const RULES = [
     scope: 'line',
     message: 'If it matters in production, do it now or open an issue.',
     appliesTo: isCodeFile,
-    check: (ctx) => ctx.comment !== null && matchesAny(ctx.comment, DISCLAIMERS),
+    check: (ctx) => ctx.comment !== null && (matchesAny(ctx.comment, DISCLAIMERS)
+      || (!ctx.file.isTest && matchesAny(ctx.comment, TEST_DISCLAIMERS))),
   },
   {
     id: 'placeholder-value',
@@ -407,7 +548,7 @@ export const RULES = [
     scope: 'line',
     message: 'Placeholder value left in real code.',
     appliesTo: (file) => isCodeFile(file) && !file.isTest && !file.isExample,
-    check: (ctx) => !ctx.isCommentLine && matchesAny(ctx.text, PLACEHOLDER_VALUES),
+    check: (ctx) => !ctx.isCommentLine && isPlaceholderValue(ctx.text),
   },
   {
     id: 'restating-comment',
