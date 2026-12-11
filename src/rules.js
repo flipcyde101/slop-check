@@ -89,10 +89,11 @@ const BUZZWORDS = [
 // in human code, so only a named catch or a broad Python except counts.
 const EMPTY_CATCH_SAME_LINE = /(?<!\.\s*)\bcatch\s*\([^)]*\)\s*\{\s*\}/;
 const CATCH_OPENS_BLOCK = /(?<!\.\s*)\bcatch\s*\([^)]*\)\s*\{\s*$/;
-const PROMISE_CATCH_OPENS = String.raw`\.\s*catch\s*\(\s*(?:async\s*)?(?:(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^()]*\))\s*\{`;
+const PROMISE_CATCH_OPENS = String.raw`(?:\)\s*\??|^\s*)\.\s*catch\s*\(\s*(?:async\s*)?(?:(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^()]*\))\s*\{`;
 const EMPTY_PROMISE_CATCH = new RegExp(String.raw`${PROMISE_CATCH_OPENS}\s*\}\s*,?\s*\)`);
 const PROMISE_CATCH_OPENS_BLOCK = new RegExp(String.raw`${PROMISE_CATCH_OPENS}\s*$`);
 const PROMISE_CATCH_CLOSES_BLOCK = /^\}\s*,?\s*\)/;
+const PROMISE_RESULT_USED = /^\s*(?:return|yield)\b|[^=!<>]=(?![=>])|=>/;
 const JS_COMMENT_MARKER = /\/\/|\/\*/;
 const GO_EMPTY_ERR_SAME_LINE = /\bif\s+(?:err\s*(?::=|=)[^;]+;\s*)?err\s*!=\s*nil\s*\{\s*\}/;
 const GO_ERR_OPENS_BLOCK = /\bif\s+(?:err\s*(?::=|=)[^;]+;\s*)?err\s*!=\s*nil\s*\{\s*$/;
@@ -197,6 +198,11 @@ function isEmptyRubyRescue(ctx, code) {
   return RUBY_RESCUE_OPENS.test(code) && rubyBodyIsEmpty(ctx.lookahead || []);
 }
 
+function promiseResultIsUsed(code) {
+  const catchAt = code.search(/\.\s*catch\s*\(/);
+  return catchAt >= 0 && PROMISE_RESULT_USED.test(code.slice(0, catchAt));
+}
+
 function isEmptyCatch(ctx) {
   if (ctx.isCommentLine) {
     return false;
@@ -212,7 +218,8 @@ function isEmptyCatch(ctx) {
   if (ctx.file.extension === 'rb') {
     return isEmptyRubyRescue(ctx, code);
   }
-  if (JAVASCRIPT_EXTENSIONS.includes(ctx.file.extension) && !ctx.previousIsComment && !JS_COMMENT_MARKER.test(code)) {
+  if (JAVASCRIPT_EXTENSIONS.includes(ctx.file.extension) && !ctx.previousIsComment && !JS_COMMENT_MARKER.test(code) &&
+      !promiseResultIsUsed(code)) {
     if (EMPTY_PROMISE_CATCH.test(code) || (PROMISE_CATCH_OPENS_BLOCK.test(code) &&
         PROMISE_CATCH_CLOSES_BLOCK.test(nextLine) && !JS_COMMENT_MARKER.test(withoutStrings(nextLine)))) {
       return true;

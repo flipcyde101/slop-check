@@ -51,6 +51,8 @@ describe('empty-catch', () => {
       ['save(user).catch((err) => {});'],
       ['load().catch(function () {});'],
       ['load().catch(err => {', '});'],
+      ['await fetchUser(id).catch(() => {});'],
+      ['}).catch(() => {', '});'],
     ];
     for (const path of ['a.js', 'a.jsx', 'a.ts', 'a.tsx']) {
       for (const handler of handlers) {
@@ -82,6 +84,26 @@ describe('empty-catch', () => {
     }
     assert.ok(!ruleIds('a.js', [[3, 'load().catch(() => {'], [9, '});']]).includes('empty-catch'));
     assert.ok(!ruleIds('a.kt', lines('load().catch(() => {});')).includes('empty-catch'));
+  });
+
+  test('leaves held promises and used promise results alone', () => {
+    const handlers = [
+      'this.promise.catch(() => {});',
+      'lazyRoutePromise?.catch(() => {});',
+      'this.$initialConnection.catch(() => {});',
+      'options.catch == null || options.catch(() => {});',
+      'promise = Promise.reject().catch(() => {});',
+      'return this.capability.promise.catch(() => {});',
+      'yield fetchUser(id).catch(() => {});',
+      'const stats = await Promise.all(files.map((file) => fsp.stat(file).catch(() => {})));',
+      'items.forEach((item) => save(item).catch(() => {}));',
+      'Fake.catch(function () {});',
+    ];
+    for (const path of ['a.js', 'a.jsx', 'a.ts', 'a.tsx']) {
+      for (const handler of handlers) {
+        assert.ok(!ruleIds(path, lines(handler)).includes('empty-catch'), `${path} ${handler}`);
+      }
+    }
   });
 
   test('flags empty Ruby rescue blocks', () => {

@@ -13,6 +13,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - A run that fails `--max-score` now says why, with a line such as
   `Score 25 is above the limit of 3.`, and the JSON report gets `maxScore` and `passed`.
 
+### Changed
+
+- `empty-catch` leaves empty promise callbacks on held promises, including `Fake.catch(function () {})`, alone ([#9](https://github.com/tisankanj/slop-check/issues/9)).
+
 ### Fixed
 
 - Branch mode falls back to another base when the remote's default branch was deleted or renamed
