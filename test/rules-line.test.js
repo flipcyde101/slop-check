@@ -92,7 +92,7 @@ describe('debug-leftover', () => {
   test('flags print("here") style calls in Java, Go, C#, Kotlin, Ruby, Rust and PHP', () => {
     const cases = {
       java: ['System.out.println("here");', 'System.out.println("DEBUG: " + user);', 'System.err.print("testing");'],
-      go: ['\tfmt.Println("here")', '\tfmt.Printf("debug: %v\\n", user)', '\tlog.Println("testing")', '\tfmt.Println(`here`)'],
+      go: ['\tfmt.Println("here")', '\tfmt.Printf("debug: %v\\n", user)', '\tlog.Println("testing")', '\tfmt.Println(`here`)', '\tfmt.Println("test 2")'],
       cs: ['Console.WriteLine("here");', 'Console.WriteLine($"debug: {user}");', 'Console.Write("HERE 2");'],
       kt: ['  println("here")', '  println("debug: $user")', '  System.out.println(">>> user")'],
       rb: ['puts "here"', 'puts "debug: #{user}"', "p('testing')", 'puts "here" # remove later'],
@@ -117,6 +117,11 @@ describe('debug-leftover', () => {
     assertClean('debug-leftover', 'a.rb', 'puts "Here are the results:"');
     assertClean('debug-leftover', 'a.rb', 'output.puts "here"');
     assertClean('debug-leftover', 'a.rs', 'println!("{}", value);');
+    // Test runners print these as real output.
+    assertClean('debug-leftover', 'a.rs', 'println!("Testing {}", id);');
+    assertClean('debug-leftover', 'a.rs', 'print!("test {} ... ", id);');
+    assertClean('debug-leftover', 'a.rs', 'print!("test ");');
+    assertClean('debug-leftover', 'a.go', 'fmt.Printf("test=Hello CGI\\r\\n")');
     assertClean('debug-leftover', 'a.php', 'echo $here;');
     assertClean('debug-leftover', 'src/test/java/AppTest.java', 'System.out.println("here");');
     assertClean('debug-leftover', 'scripts/build.go', 'fmt.Println("here")');

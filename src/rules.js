@@ -34,10 +34,12 @@ const DEBUG_BY_EXTENSION = {
   php: /(?<!\bfunction\s+)(?<![\w$>:])\b(?:var_dump|dd|dump)\s*\(/i,
 };
 
-// Plain print calls whose first string starts with a debugging word. Only a
-// string that is just the word (`"here"`, `"HERE 2"`, `"debug {}"`) or the word
-// followed by `:` or `=` (`"debug: " + user`) counts, so `"Test results: "` and
-// `"Run the test suite here"` stay clean.
+// Plain print calls whose first string starts with a debugging word. For `debug`
+// and `here`, only a string that is just the word (`"here"`, `"HERE 2"`,
+// `"debug {}"`) or the word followed by `:` or `=` (`"debug: " + user`) counts,
+// so `"Run the test suite here"` stays clean. `test` and `testing` count only on
+// their own (`"testing"`, `"test 2"`): test runners print `"Testing {}"` and
+// `"test {} ... "` as real output.
 const DEBUG_PRINT_CALLS = {
   java: String.raw`System\.(?:out|err)\.print(?:ln|f)?`,
   kt: String.raw`(?:System\.(?:out|err)\.)?print(?:ln)?`,
@@ -47,7 +49,7 @@ const DEBUG_PRINT_CALLS = {
   rs: String.raw`e?print(?:ln)?!`,
   php: String.raw`(?:echo|print|printf|error_log)`,
 };
-const DEBUG_PRINT_TEXT = String.raw`[$@]*(["'` + '`' + String.raw`])\s*(?:>>>|(?:debug|here|testing|test)\b(?:\s*[:=]|(?:\\.|[^A-Za-z\\"'` + '`' + String.raw`])*\1))`;
+const DEBUG_PRINT_TEXT = String.raw`[$@]*(["'` + '`' + String.raw`])\s*(?:>>>|(?:debug|here)\b(?:\s*[:=]|(?:\\.|[^A-Za-z\\"'` + '`' + String.raw`])*\1)|(?:testing|test)\b(?:\s*\d+)?[!.]*(?:\\n)?\1)`;
 const DEBUG_PRINT_BY_EXTENSION = Object.fromEntries(
   Object.entries(DEBUG_PRINT_CALLS).map(([extension, calls]) => [
     extension,
