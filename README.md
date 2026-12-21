@@ -651,8 +651,9 @@ Thank you to everyone who has made slop-check better:
 [Shivang Shukla](https://github.com/amshivang),
 [Polly Labs](https://github.com/pollychen-lab),
 [mizu](https://github.com/6Riemann9),
-[musaaak](https://github.com/musaaak) and
-[Dansaem Song](https://github.com/Song-d-s).
+[musaaak](https://github.com/musaaak),
+[Dansaem Song](https://github.com/Song-d-s) and
+[Tisankan Jeyakumar](https://github.com/tisankanj).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
